@@ -4,6 +4,16 @@
 
 ## [未发布]
 
+## [0.7.3] - 2026-11-29
+
+### 变更
+
+- 在剧集详情页连续点三下简介，即使文字自动折成多行，也能选中整个段落。继续拖动可以按段落扩选。
+
+### 修复
+
+- 超过 600 集的剧，在详情页按集数分段选集时，下拉列表会根据窗口剩余空间调整高度，避免底部选项落到窗口外。
+
 ## [0.7.2] - 2026-11-25
 
 ### 修复
@@ -117,7 +127,8 @@
 - 暂不支持分段（DASH/HLS）的长视频
 - 第一次启动要注册匿名设备，网络慢时列表可能要等十几秒才出来；之后启动会先显示缓存
 
-[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.7.2...HEAD
+[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/kadaliao/kaixinguo/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/kadaliao/kaixinguo/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/kadaliao/kaixinguo/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/kadaliao/kaixinguo/compare/v0.6.1...v0.7.0
