@@ -4,14 +4,20 @@
 
 ## [未发布]
 
+## [0.8.0] - 2026-11-29
+
 ### 新增
 
-- Windows 版（试验）：可以从源码构建，暂时没有安装包和自动更新。封面通过系统的 HEIF 图像扩展解码，视频在 WebView2 里播放；缺少 WebView2 运行时或 HEVC 视频扩展时，播放页会说明原因。快捷键提示在 Windows 上显示成 Ctrl、Shift。
+- Windows 试验版需要自行从源码构建，暂不提供安装包和自动更新。显示封面和播放视频需要「HEIF 图像扩展」和「HEVC 视频扩展」。缺少 WebView2 运行时或检测到系统无法播放 HEVC 视频时，播放页会提示安装所需组件。
+
+### 变更
+
+- Windows 上，教程和播放页用 Ctrl、Shift 标注快捷键，排行榜的切换按钮也会避开右上角的窗口按钮。
 
 ### 修复
 
-- 封面加载失败后，每次重绘都会重新下载一遍；现在等一分钟再试。
-- 创建不了播放器时，播放页一直转圈；现在会说明原因，可以点「重试」。
+- 封面下载失败后会等一分钟再试，避免画面刷新时反复下载同一张封面。
+- 创建播放器失败时，播放页会显示原因，可以点「重试」，解决了一直停在「解析中」的问题。
 
 ## [0.7.3] - 2026-11-29
 
@@ -136,7 +142,8 @@
 - 暂不支持分段（DASH/HLS）的长视频
 - 第一次启动要注册匿名设备，网络慢时列表可能要等十几秒才出来；之后启动会先显示缓存
 
-[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.7.3...HEAD
+[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/kadaliao/kaixinguo/compare/v0.7.3...v0.8.0
 [0.7.3]: https://github.com/kadaliao/kaixinguo/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/kadaliao/kaixinguo/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/kadaliao/kaixinguo/compare/v0.7.0...v0.7.1
