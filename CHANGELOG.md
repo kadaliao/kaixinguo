@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.9.0] - 2026-11-30
+
 ### 新增
 
 - 在推荐、搜索、排行榜、新剧上线或热搜中右键选择「屏蔽这部剧」，即可在这些列表里隐藏它，重启后仍然生效。在「设置」的「已屏蔽的短剧」里可以按剧名逐项解除；收藏和最近播放仍保留原有记录。
@@ -146,7 +148,8 @@
 - 暂不支持分段（DASH/HLS）的长视频
 - 第一次启动要注册匿名设备，网络慢时列表可能要等十几秒才出来；之后启动会先显示缓存
 
-[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.8.0...HEAD
+[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/kadaliao/kaixinguo/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/kadaliao/kaixinguo/compare/v0.7.3...v0.8.0
 [0.7.3]: https://github.com/kadaliao/kaixinguo/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/kadaliao/kaixinguo/compare/v0.7.1...v0.7.2
