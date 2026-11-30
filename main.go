@@ -22,14 +22,16 @@ const (
 // app is the state the window shows. Everything in it belongs to the main
 // thread: work on other goroutines hands its results over with update.
 type app struct {
-	win    *mygo.Window
-	ready  chan struct{} // closed once win is set
-	router *ui.Router
-	client *client
-	covers *covers
-	hist   *history
-	favs   *favorites
-	proxy  *proxy
+	win     *mygo.Window
+	ready   chan struct{} // closed once win is set
+	update  func(func())  // queues a change and redraws on the main thread
+	router  *ui.Router
+	client  *client
+	covers  *covers
+	hist    *history
+	favs    *favorites
+	blocked *blocklist
+	proxy   *proxy
 
 	settings settingsForm // the settings dialog
 
@@ -134,7 +136,12 @@ func newApp(dataDir, cacheDir string) *app {
 		danmakuOn:    danmakuOn(dataDir),
 		hist:         loadHistory(dataDir),
 		favs:         loadFavorites(dataDir),
+		blocked:      loadBlocked(dataDir),
 		playerChrome: true,
+	}
+	a.update = func(fn func()) {
+		<-a.ready
+		a.win.Update(fn)
 	}
 	a.covers = newCovers(filepath.Join(cacheDir, "covers"), a.update)
 	a.home = newFeed(a.discover)
@@ -145,12 +152,6 @@ func newApp(dataDir, cacheDir string) *app {
 	}
 	a.home.onPage = func(page) { a.saveHomeCache(a.home.cards) }
 	return a
-}
-
-// update runs fn on the main thread and redraws, once the window exists.
-func (a *app) update(fn func()) {
-	<-a.ready
-	a.win.Update(fn)
 }
 
 func main() {
@@ -181,6 +182,7 @@ func main() {
 	mygo.App.OnQuit(func() {
 		a.hist.store.flush()
 		a.favs.store.flush()
+		a.blocked.store.flush()
 	})
 	useUpdater(a)
 	mygo.App.WhenReady(func() {

@@ -47,21 +47,22 @@ type fetcher func(ctx context.Context, cursor string) (page, error)
 // feed is a list of series loaded a page at a time. It belongs to the
 // main thread.
 type feed struct {
-	fetch     fetcher
-	cards     []card
-	seen      map[string]bool
-	cursor    string
-	more      bool
-	started   bool
-	loading   bool
-	stale     bool // the cards came from the disk cache: the first page replaces them
-	err       error
-	errAt     time.Time
-	tries     int // retries made by themselves since the last success
-	grid      ui.GridState
-	showWatch bool // cards show the viewer's progress, as on the favorites page
-	onPage    func(page)
-	order     func([]card) // sorts the cards after each page, when set
+	fetch    fetcher
+	cards    []card
+	seen     map[string]bool
+	cursor   string
+	more     bool
+	started  bool
+	loading  bool
+	stale    bool // the cards came from the disk cache: the first page replaces them
+	err      error
+	errAt    time.Time
+	tries    int // retries made by themselves since the last success
+	grid     ui.GridState
+	filtered []card // the visible cards at blockRev, until the next page arrives
+	blockRev int
+	onPage   func(page)
+	order    func([]card) // sorts the cards after each page, when set
 }
 
 func newFeed(fetch fetcher) *feed {
@@ -85,12 +86,11 @@ func (f *feed) add(p page) {
 		f.cards = append(f.cards, k)
 		added++
 	}
-	f.cursor, f.more = p.cursor, p.more
-	// Search pages repeat what came before: a page with nothing new ends
-	// the feed, or the grid would ask for more forever.
-	if added == 0 && len(p.cards) > 0 {
-		f.more = false
-	}
+	// A repeated page, or an empty one that did not advance the cursor,
+	// would otherwise make the grid ask for more forever.
+	f.more = p.more && (added > 0 || (len(p.cards) == 0 && p.cursor != f.cursor))
+	f.cursor = p.cursor
+	f.filtered = nil
 	if f.order != nil {
 		f.order(f.cards)
 	}

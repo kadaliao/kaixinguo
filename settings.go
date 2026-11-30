@@ -9,12 +9,13 @@ import (
 
 // settingsForm is what the settings dialog edits, until it is saved.
 type settingsForm struct {
-	open     bool
-	url      string
-	token    string
-	checking bool
-	err      string // why the service did not answer as one should
-	unsure   bool   // saving again saves it all the same
+	open        bool
+	showBlocked bool
+	url         string
+	token       string
+	checking    bool
+	err         string // why the service did not answer as one should
+	unsure      bool   // saving again saves it all the same
 }
 
 // openSettings shows the settings dialog with what is saved.
@@ -23,8 +24,7 @@ func (a *app) openSettings() {
 	a.settings = settingsForm{open: true, url: s.URL, token: s.Token}
 }
 
-// settingsDialog is the settings: the signing service playback falls back
-// to when the built-in signing stops working.
+// settingsDialog lets the viewer edit the fallback signing service and manage blocked series.
 func (a *app) settingsDialog(c *ui.Context) {
 	f := &a.settings
 	if !f.open {
@@ -33,6 +33,10 @@ func (a *app) settingsDialog(c *ui.Context) {
 	t := c.Theme()
 	ui.Modal(c, &f.open, func() {
 		ui.Column(c).Width(440).Gap(14).Children(func() {
+			if f.showBlocked {
+				a.blockedSettings(c)
+				return
+			}
 			ui.Text(c, "设置").FontSize(17).Bold()
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "签名服务").FontWeight(600)
@@ -55,7 +59,9 @@ func (a *app) settingsDialog(c *ui.Context) {
 			if f.err != "" {
 				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Wrap()
 			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			ui.Row(c).Gap(8).Children(func() {
+				ui.Button(c, "已屏蔽的短剧").Disabled(f.checking).OnClick(func() { f.showBlocked = true })
+				ui.Spacer(c)
 				if ui.Button(c, "取消").Clicked() {
 					f.open = false
 				}
@@ -71,6 +77,29 @@ func (a *app) settingsDialog(c *ui.Context) {
 				}
 			})
 		})
+	})
+}
+
+func (a *app) blockedSettings(c *ui.Context) {
+	ui.Text(c, "已屏蔽的短剧").FontSize(17).Bold()
+	if len(a.blocked.list) == 0 {
+		ui.Text(c, "还没有屏蔽的短剧").TextColor(c.Theme().TextMuted)
+	} else {
+		ui.Scroll(c).MaxHeight(280).Children(func() {
+			for _, k := range a.blocked.list {
+				ui.Row(c.Key(k.ID)).Height(40).Shrink(0).AlignItems(ui.Center).Gap(12).Children(func() {
+					title := k.Title
+					if title == "" {
+						title = k.ID
+					}
+					ui.Text(c, title).SingleLine().MinWidth(0).Grow(1).Tooltip(title)
+					ui.Button(c, "解除屏蔽").Label("解除屏蔽：" + title).OnClick(func() { a.blocked.remove(k.ID) })
+				})
+			}
+		})
+	}
+	ui.Row(c).Justify(ui.End).Children(func() {
+		ui.Button(c, "返回设置").OnClick(func() { a.settings.showBlocked = false })
 	})
 }
 
