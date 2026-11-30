@@ -80,8 +80,14 @@ func expired(pb *model.Playback) bool {
 	return pb == nil || pb.ExpiresAt > 0 && time.Unix(pb.ExpiresAt, 0).Before(time.Now().Add(time.Minute))
 }
 
-// play opens the player on episode n of the series, from start seconds in.
+// play stops the current video when the viewer chooses an episode.
 func (a *app) play(seriesID string, n int, start float64) {
+	a.evalJS("kx.stop()")
+	a.openEpisode(seriesID, n, start)
+}
+
+// openEpisode opens the player on episode n of the series, from start seconds in.
+func (a *app) openEpisode(seriesID string, n int, start float64) {
 	a.gen++
 	a.cur = &playback{seriesID: seriesID, number: n, start: start, gen: a.gen}
 	switch path := a.router.Path(); {
@@ -95,7 +101,6 @@ func (a *app) play(seriesID string, n int, start float64) {
 	if a.ensureWebView(); a.cur.state == playFailed {
 		return // no player to play it in; 重试 tries to make one again
 	}
-	a.evalJS("kx.stop()")
 	if a.playerTutorialOn {
 		a.evalJS("kx.setHold(true)") // before the episode resolves and plays
 	}
@@ -264,9 +269,10 @@ func (a *app) onPlayerEvent(q url.Values) {
 		a.feedDanmaku()
 	case "ended":
 		a.recordWatch(sp, p.number, 0, 0, true)
-		// On to the next episode, or the next season's first.
+		// Keep the ended video's source until the next one is ready.
+		// Removing it would close WebKit's picture-in-picture window.
 		if id, n, ok := a.following(sp, p.number); ok {
-			a.play(id, n, 0)
+			a.openEpisode(id, n, 0)
 		}
 	case "error":
 		p.state, p.msg = playFailed, "视频加载失败，请重试"

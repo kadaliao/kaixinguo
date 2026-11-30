@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,6 +129,28 @@ func TestPlayerEscape(t *testing.T) {
 	tt.Advance(time.Second)
 	if got := a.router.Path(); got != "/discover" {
 		t.Fatalf("at %q after leaving the player", got)
+	}
+}
+
+// Autoplay keeps the ended video in picture in picture while the next
+// season loads. A manual skip still stops the video that was playing.
+func TestPlayerSourceWhileNextSeasonLoads(t *testing.T) {
+	for _, event := range []string{"ended", "next"} {
+		t.Run(event, func(t *testing.T) {
+			a, _ := playerApp(t)
+			sp := a.series["1"]
+			sp.episodes = sp.episodes[:1]
+			sp.seasons = []model.Season{{SeriesID: "1"}, {SeriesID: "2", EpisodeCount: 1}}
+			a.seriesEntry("2").loading = true
+			a.web = &mygo.WebView{} // Capture page commands without a window.
+			a.onPlayerEvent(url.Values{"type": {event}, "ep": {"e1"}})
+			if a.router.Path() != "/play/2" || a.cur.number != 1 || !a.cur.pending {
+				t.Fatalf("after %s: path %q, playback %+v", event, a.router.Path(), a.cur)
+			}
+			if got := slices.Contains(a.pendingJS, "kx.stop()"); got != (event == "next") {
+				t.Fatalf("after %s: page commands %q", event, a.pendingJS)
+			}
+		})
 	}
 }
 
