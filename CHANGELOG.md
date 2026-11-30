@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.9.1] - 2026-11-30
+
 ### 修复
 
 - macOS 上，小窗播放会在当前集结束后接着播下一集，关闭小窗后也可以再次打开。
@@ -152,7 +154,8 @@
 - 暂不支持分段（DASH/HLS）的长视频
 - 第一次启动要注册匿名设备，网络慢时列表可能要等十几秒才出来；之后启动会先显示缓存
 
-[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.9.0...HEAD
+[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/kadaliao/kaixinguo/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/kadaliao/kaixinguo/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/kadaliao/kaixinguo/compare/v0.7.3...v0.8.0
 [0.7.3]: https://github.com/kadaliao/kaixinguo/compare/v0.7.2...v0.7.3
