@@ -16,6 +16,7 @@ func testApp(t *testing.T) *app {
 	t.Cleanup(func() {
 		a.hist.store.flush()
 		a.favs.store.flush()
+		a.blocked.store.flush()
 	})
 	a.home = newFeed(nil)
 	a.home.add(page{cards: []card{

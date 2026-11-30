@@ -283,14 +283,19 @@ func (a *app) gridPage(c *ui.Context, title string, f *feed, right, controls fun
 }
 
 func (a *app) cardGrid(c *ui.Context, f *feed, top float32, empty string) {
-	if len(f.cards) == 0 {
+	cards := f.cards
+	favorites := f == a.favFeed
+	if !favorites {
+		cards = f.visibleCards(a.blocked)
+	}
+	if len(cards) == 0 {
 		a.feedState(c, f, top, empty)
 		return
 	}
 	cols, rowH := a.gridMetrics(c)
-	n := len(f.cards)
+	n := len(cards)
 	ui.GridView(c, &f.grid, n, cellMinW, rowH, func(i int) {
-		a.card(c, f.cards[i], f.showWatch)
+		a.card(c, cards[i], favorites)
 		if i >= n-cols*2 && f.more {
 			a.loadMore(f)
 		}
@@ -317,11 +322,9 @@ func (a *app) feedState(c *ui.Context, f *feed, top float32, empty string) {
 			ui.Text(c, "加载失败").FontSize(15).FontWeight(600)
 			ui.Text(c, friendly(f.err)).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(360)
 			ui.Button(c.Key("retry"), "重试").Margin(6, 0, 0, 0).OnClick(func() { f.tries = 0; a.retry(f) })
-		case f.loading || !f.started:
+		case f.loading || !f.started || (f.more && len(f.cards) > 0):
 			ui.Spinner(c).FontSize(20).Label("正在加载")
-			if !f.started {
-				a.loadMore(f)
-			}
+			a.loadMore(f)
 		default:
 			ui.Text(c, empty).FontSize(14).TextColor(t.TextMuted)
 		}
@@ -329,7 +332,7 @@ func (a *app) feedState(c *ui.Context, f *feed, top float32, empty string) {
 }
 
 // card is a series in a grid: its poster, title and a line about it.
-func (a *app) card(c *ui.Context, k card, showWatch bool) {
+func (a *app) card(c *ui.Context, k card, fromFavorites bool) {
 	t := c.Theme()
 	b := ui.ButtonBase(c.Key(k.ID)).Fill().Label(k.Title).Cursor(ui.CursorPointer)
 	hover := b.Hovered()
@@ -338,11 +341,14 @@ func (a *app) card(c *ui.Context, k card, showWatch bool) {
 		if m.Item(favLabel(saved)).Chosen() {
 			a.favs.toggle(favOf(k))
 		}
+		if !fromFavorites && m.Item("屏蔽这部剧").Chosen() {
+			a.blocked.add(k)
+		}
 	})
 	b.Children(func() {
 		ui.Column(c).Fill().Padding(cardPadTop, cellPadX, cardPadBottom, cellPadX).Gap(cardTitleGap).Children(func() {
 			poster := a.poster(c, k.Cover, 12, hover).Grow(1).MinHeight(0)
-			if showWatch {
+			if fromFavorites {
 				if label, fraction, bar, ok := a.favoriteProgress(k); ok {
 					poster.Children(func() { a.watchOverlay(c, label, fraction, bar) })
 				}
@@ -677,20 +683,23 @@ func (a *app) hotPage(c *ui.Context) {
 			cols, rowH := a.gridMetrics(c)
 			gap := t.Space(2)
 			ui.Scroll(c).Fill().Padding(top, gridPadX, 32, gridPadX).ScrollbarInsets(top, 0, 0, 0).Children(func() {
+				shown := false
 				for _, b := range a.hot.Boards {
-					if len(b.Items) == 0 {
+					items := a.blocked.visibleHotItems(b.Items)
+					if len(items) == 0 {
 						continue
 					}
+					shown = true
 					ui.Text(c, b.Name).FontSize(17).Bold().Margin(20, cellBorder+cellPadX, 6, cellBorder+cellPadX)
-					for r := 0; r < len(b.Items); r += cols {
+					for r := 0; r < len(items); r += cols {
 						ui.Row(c).Gap(gap).PaddingY(gap / 2).Children(func() {
 							for i := r; i < r+cols; i++ {
-								if i >= len(b.Items) {
+								if i >= len(items) {
 									// Empty places keep the last row's cards as wide as the others.
 									ui.Box(c).Grow(1).Basis(0).MinWidth(0)
 									continue
 								}
-								it := b.Items[i]
+								it := items[i]
 								k := card{ID: it.SeriesID, Title: it.Title, Cover: it.CoverURL, Sub: it.SearchScore,
 									Rank: it.Position, Episodes: it.EpisodeCount}
 								if k.Sub == "" {
@@ -701,6 +710,9 @@ func (a *app) hotPage(c *ui.Context) {
 							}
 						})
 					}
+				}
+				if !shown {
+					ui.Text(c, "暂无热搜短剧").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).Margin(24, 0)
 				}
 			})
 		}
@@ -724,14 +736,13 @@ func (a *app) loadHot() {
 func (a *app) favoritesPage(c *ui.Context) {
 	if a.favFeed == nil || a.favRev != a.favs.rev {
 		f := newFeed(nil)
-		f.started, f.showWatch = true, true
+		f.started = true
 		if a.favFeed != nil {
 			f.grid = a.favFeed.grid // stay where the viewer scrolled to
 		}
 		f.add(page{cards: a.favs.cards()})
 		a.favFeed, a.favRev = f, a.favs.rev
 	}
-	a.favFeed.showWatch = true
 	a.gridPage(c, "收藏", a.favFeed, nil, nil, 0, "还没有收藏。在剧集页点「收藏」，想看的就存下来。")
 }
 
