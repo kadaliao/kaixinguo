@@ -381,6 +381,7 @@ func (a *app) ensureWebView() {
 	a.web = web
 	a.js = make(chan string, 16)
 	a.evalJS(fmt.Sprintf("kx.setDanmaku(%t,true)", a.danmakuOn))
+	a.syncDanmakuSize()
 	go func(page *mygo.Page, q <-chan string) {
 		for js := range q {
 			_, _ = page.Eval(js) // one at a time, in order

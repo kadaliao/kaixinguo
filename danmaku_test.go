@@ -290,7 +290,7 @@ func TestDanmakuGivesUp(t *testing.T) {
 
 // The player page has the 弹幕 layer and its switch in the bottom bar.
 func TestPlayerPageHasDanmaku(t *testing.T) {
-	for _, want := range []string{`id="dm"`, `id="dmbtn"`, `title="弹幕（D）"`, "danmaku(id, lines)", "setDanmaku(on, quiet)",
+	for _, want := range []string{`id="dm"`, `id="dmbtn"`, `title="弹幕（D）"`, "danmaku(id, lines)", "setDanmaku(on, quiet)", "setDanmakuScale(scale)",
 		"send('danmaku'", "e.key === 'd'", "dmPause", "body.dmoff #dm"} {
 		if !strings.Contains(playerHTML, want) {
 			t.Fatalf("the player page has no %s", want)

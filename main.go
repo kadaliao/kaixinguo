@@ -33,7 +33,7 @@ type app struct {
 	blocked *blocklist
 	proxy   *proxy
 
-	settings settingsForm // the settings dialog
+	settings *settingsForm // the settings dialog
 
 	cacheDir string
 	dataDir  string
@@ -97,6 +97,7 @@ type app struct {
 	// 弹幕: whether they show, the episodes' lines read so far, and how
 	// to read more (the client's ListDanmaku; tests swap it).
 	danmakuOn   bool
+	danmakuSize int
 	tracks      map[string]*danmakuTrack
 	trackOrder  []string
 	listDanmaku func(ctx context.Context, seriesID, episodeID string, opts sdk.DanmakuOptions) (*model.DanmakuPage, error)
@@ -134,6 +135,7 @@ func newApp(dataDir, cacheDir string) *app {
 		futures:      map[string]*future{},
 		tracks:       map[string]*danmakuTrack{},
 		danmakuOn:    danmakuOn(dataDir),
+		danmakuSize:  loadDanmakuSize(dataDir),
 		hist:         loadHistory(dataDir),
 		favs:         loadFavorites(dataDir),
 		blocked:      loadBlocked(dataDir),
