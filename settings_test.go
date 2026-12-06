@@ -1,9 +1,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,6 +40,60 @@ func TestSettingsDialog(t *testing.T) {
 	}
 	if err := tt.Click("保存"); err == nil && !a.settings.open {
 		t.Fatal("saved an address that is not one")
+	}
+}
+
+// Saving a size updates an open player without checking the saved signer.
+// Canceling a later edit keeps the last saved choice across launches.
+func TestSettingsDanmakuSize(t *testing.T) {
+	a, tt := settingsApp(t)
+	signer := signerSettings{URL: "https://unused.invalid"}
+	if err := saveSignerSettings(a.dataDir, signer); err != nil {
+		t.Fatal(err)
+	}
+	a.openSettings()
+	tt.Frame()
+	a.web, a.webReady, a.js = &mygo.WebView{}, true, make(chan string, 1)
+	for _, tc := range []struct {
+		label, js string
+		index     int
+	}{
+		{"大", "kx.setDanmakuScale(1.25)", 1},
+		{"默认", "kx.setDanmakuScale(1)", 0},
+		{"特大", "kx.setDanmakuScale(1.5)", 2},
+	} {
+		click(t, tt, tc.label)
+		click(t, tt, "保存")
+		if a.settings.open || loadDanmakuSize(a.dataDir) != tc.index {
+			t.Fatalf("saving %s did not persist the size and close the dialog", tc.label)
+		}
+		if len(a.js) != 1 || <-a.js != tc.js {
+			t.Fatalf("the player did not receive %s", tc.js)
+		}
+		if got := loadSignerSettings(a.dataDir); got != signer {
+			t.Fatal("saving the size changed the signer")
+		}
+		a.openSettings()
+		tt.Frame()
+		tt.Advance(time.Second)
+		if a.settings.danmakuSize != tc.index {
+			t.Fatalf("reopened with size %d, want %d", a.settings.danmakuSize, tc.index)
+		}
+	}
+	click(t, tt, "默认")
+	click(t, tt, "取消")
+	if b := newApp(a.dataDir, t.TempDir()); b.danmakuSize != 2 || len(a.js) != 0 {
+		t.Fatal("canceling changed the saved or live size")
+	}
+}
+
+func TestUnknownDanmakuSize(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, danmakuSizeFile), []byte("unknown"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadDanmakuSize(dir); got != 0 {
+		t.Fatalf("unknown size loaded as %d, want the default", got)
 	}
 }
 

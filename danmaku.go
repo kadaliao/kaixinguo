@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -242,6 +243,37 @@ func danmakuJS(id string, lines []bullet) string {
 // danmakuOn reports whether 弹幕 show: they do unless they were turned
 // off on this Mac.
 func danmakuOn(dir string) bool { return !markerSeen(dir, danmakuOffFile) }
+
+// The same scale is stored on disk and sent to the player. The original
+// size comes first so a missing or unknown preference keeps its appearance.
+var danmakuScales = []string{"1", "1.25", "1.5"}
+
+const danmakuSizeFile = "danmaku-size"
+
+func loadDanmakuSize(dir string) int {
+	data, _ := os.ReadFile(filepath.Join(dir, danmakuSizeFile))
+	return max(0, slices.Index(danmakuScales, strings.TrimSpace(string(data))))
+}
+
+func (a *app) syncDanmakuSize() {
+	a.evalJS("kx.setDanmakuScale(" + danmakuScales[a.danmakuSize] + ")")
+}
+
+func (a *app) saveDanmakuSize(size int) error {
+	if size == a.danmakuSize {
+		return nil
+	}
+	path := filepath.Join(a.dataDir, danmakuSizeFile)
+	if err := os.WriteFile(path+".tmp", []byte(danmakuScales[size]), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return err
+	}
+	a.danmakuSize = size
+	a.syncDanmakuSize()
+	return nil
+}
 
 // setDanmaku shows or hides 弹幕, here and on later launches.
 func (a *app) setDanmaku(on bool) {

@@ -538,7 +538,7 @@ const dmLate = 1500; // ms a line may come late and still fly
 const dmWait = 2500; // ms a line waits for a free lane
 const dmGap = 28; // px between two lines of a lane
 let dmOn = true, dmLines = [], dmNext = 0, dmQueue = [], dmLanes = [], dmFly = new Set(), dmTimer = 0;
-let dmBox = null;
+let dmBox = null, dmScale = 1;
 function dmLayout() {
   const W = window.innerWidth, H = window.innerHeight;
   if (!W || !H) return;
@@ -547,8 +547,11 @@ function dmLayout() {
   if (W / H > ar) w = Math.round(H * ar); else h = Math.round(W / ar);
   const left = Math.round((W - w) / 2), top = Math.round((H - h) / 2);
   Object.assign(dmLayer.style, {left: left + 'px', top: top + 'px', width: w + 'px', height: h + 'px'});
-  const fs = clamp(Math.round(h * 0.024), 13, 22), lh = Math.round(fs * 1.6);
-  const lanes = clamp(Math.floor(h * 0.3 / lh), 3, 6);
+  const baseSize = clamp(Math.round(h * 0.024), 13, 22);
+  const fs = Math.round(baseSize * dmScale), lh = Math.round(fs * 1.6);
+  const lanes = clamp(Math.floor(h * 0.3 / lh), dmScale === 1 ? 3 : 1, 6);
+  // Flights measured at the old size no longer fit these lanes.
+  if (dmBox && dmBox.fs !== fs) dmSeek();
   // Clear of the window's title bar, where the exit and toolbar sit.
   dmBox = {w, fs, lh, top: Math.max(48 - top, Math.round(h * 0.06)), dur: clamp(w * 13, 5500, 10000)};
   while (dmLanes.length < lanes) dmLanes.push({clear: -Infinity, exit: -Infinity});
@@ -651,6 +654,11 @@ window.kx = {
     // Lines that just came due still fly.
     dmNext = dmIndex(v.currentTime * 1000 - dmLate);
     dmRun();
+  },
+  setDanmakuScale(scale) {
+    if (scale === dmScale) return;
+    dmScale = scale;
+    dmLayout();
   },
   setDanmaku(on, quiet) {
     on = !!on;
