@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   test:
+    name: macOS
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -32,7 +33,7 @@ jobs:
           fi
 
       - name: go vet
-        run: go vet ./...
+        run: go vet ./... && go vet -tags e2e ./...
 
       - name: mygo vet
         run: go tool mygo vet .
@@ -42,3 +43,137 @@ jobs:
 
       - name: 构建（不用 cgo）
         run: CGO_ENABLED=0 go build -o /dev/null .
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: 测试
+        run: go test ./...
+
+      # 自检：用自带的视频把应用真跑一遍，报告和截图留在构件里。
+      - name: 自检
+        shell: pwsh
+        run: ./scripts/selftest.ps1
+
+      - name: 安装包
+        run: go tool mygo build -platform windows/amd64
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows
+          path: |
+            selftest/**/*.png
+            selftest/**/*.json
+            selftest/**/*.log
+            build/*/*-setup-*.exe
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: 安装包
+        run: go tool mygo build -platform linux/amd64
+
+      # 装上自己的 deb，依赖对不对也就一起试了。
+      - name: 安装
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox dbus-x11 imagemagick fonts-noto-cjk
+          sudo apt-get install -y ./build/linux-amd64/*.deb
+
+      - name: 测试
+        run: go test ./...
+
+      - name: 自检
+        run: ./scripts/selftest.sh
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux
+          path: |
+            selftest/**/*.png
+            selftest/**/*.json
+            selftest/**/*.log
+            build/*/*.deb
+            build/*/*.rpm
+            build/*/*.tar.gz
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # Maven Central 会对 runner 限流（429），依赖下过一次就留着。
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/loopback/kotlin/build.gradle.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # 没有配置 keystore，用的是调试签名，只供试装。
+      - name: 构建
+        run: go tool mygo build -platform android/arm64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: build/*/*.apk
+
+  ios:
+    name: iOS（模拟器）
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: 自检
+        run: ./scripts/selftest-ios.sh
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios
+          path: |
+            selftest/**/*.png
+            selftest/**/*.json
+            selftest/**/*.log

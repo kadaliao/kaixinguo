@@ -32,7 +32,7 @@ func (a *app) playerView(c *ui.Context, id string) {
 	}
 	// Theater is the player filling the screen. The episodes come back
 	// from the right edge, hidden until asked for.
-	theater := a.onPlayer && a.fullscreen
+	theater := a.onPlayer && a.fullscreen && !a.phone
 	if theater != a.theaterShown {
 		a.theaterShown = theater
 		a.panelOpen = false
@@ -49,6 +49,13 @@ func (a *app) playerView(c *ui.Context, id string) {
 	dark := *ui.DarkTheme()
 	dark.Accent, dark.AccentText = c.Theme().Accent, c.Theme().AccentText
 	ui.Themed(c, &dark).Fill().Background(black).Children(func() {
+		if a.phone {
+			a.phonePlayer(c, sp)
+			if a.playerTutorialOn {
+				a.playerTutorial(c)
+			}
+			return
+		}
 		var edgeHovered bool
 		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 			ui.Box(c).Grow(1).MinWidth(0).Background(black).Children(func() {
@@ -205,7 +212,7 @@ func (a *app) leavePlayer() {
 // theater shows before the system finishes the animation.
 func (a *app) setFullScreen(v bool) {
 	a.fullscreen = v
-	if a.win != nil {
+	if a.win != nil && !a.touch {
 		a.win.SetFullScreen(v)
 	}
 }
@@ -411,7 +418,7 @@ func (a *app) playerPanelBody(c *ui.Context, sp *seriesPage, drawer, forceReveal
 			ui.Box(c).Height(4)
 			a.seasonPicker(c, sp, func(se model.Season) { a.playSeason(se.SeriesID) })
 		}
-		a.partPicker(c, sp, drawer)
+		a.partPicker(c, sp, drawer || a.touch)
 	})
 	ui.Divider(c).Background(ui.RGBA(255, 255, 255, 0.06))
 	// Bring the episode playing into view as it changes.
@@ -422,11 +429,15 @@ func (a *app) playerPanelBody(c *ui.Context, sp *seriesPage, drawer, forceReveal
 	}
 	lo, hi := a.partRange(sp)
 	w, _ := a.hist.get(sp.id)
+	width := float32(44)
+	if a.phone {
+		width = chipWidth(pageWidth(c)-2*16, 8, 52)
+	}
 	ui.Scroll(c).Grow(1).Padding(14, 16, 22, 16).Children(func() {
 		ui.Row(c).Wrap().Gap(8).Children(func() {
 			for _, e := range sp.episodes[lo:hi] {
 				watched, progress := w.episodeState(e.Number)
-				chip := a.episodeChip(c, e, e.Number == cur, watched, progress, 44, t)
+				chip := a.episodeChip(c, e, e.Number == cur, watched, progress, width, t)
 				if reveal && e.Number == cur {
 					chip.ScrollIntoView()
 				}
@@ -436,6 +447,9 @@ func (a *app) playerPanelBody(c *ui.Context, sp *seriesPage, drawer, forceReveal
 			}
 		})
 	})
+	if a.touch {
+		return // no keys to press
+	}
 	ui.Text(c, "空格 暂停　← → 5 秒　"+keys.shift+"← "+keys.shift+"→ 30 秒\n[ ] 倍速　↑ ↓ 换集　D 弹幕").FontSize(11).
 		TextColor(t.TextMuted.Alpha(0.8)).Padding(10, 22, 16, 22).MaxLines(2)
 }

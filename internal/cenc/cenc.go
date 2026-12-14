@@ -42,7 +42,8 @@ type subsample struct {
 }
 
 // Open reads the moov box of a file of total bytes through fetch and
-// returns its layout for the 16-byte content key.
+// returns its layout for the 16-byte content key, or for no key when the
+// file is clear.
 func Open(fetch Fetch, total int64, key []byte) (*Layout, error) {
 	moovOff, moov, err := findMoov(fetch, total)
 	if err != nil {
@@ -95,11 +96,13 @@ func findMoov(fetch Fetch, total int64) (int64, []byte, error) {
 // fetch reads auxiliary data that saio places outside moov; it may be nil
 // when the file keeps its IVs in senc boxes.
 func Parse(moovOff int64, moov []byte, key []byte, fetch Fetch) (*Layout, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
+	l := &Layout{moovOff: moovOff, moov: append([]byte(nil), moov...)}
+	if len(key) > 0 {
+		var err error
+		if l.block, err = aes.NewCipher(key); err != nil {
+			return nil, err
+		}
 	}
-	l := &Layout{block: block, moovOff: moovOff, moov: append([]byte(nil), moov...)}
 	root, ok := parseBox(l.moov, 0, len(l.moov))
 	if !ok || root.typ != "moov" {
 		return nil, errors.New("cenc: not a moov box")
@@ -256,6 +259,9 @@ func (l *Layout) parseTrak(trak box, fetch Fetch) error {
 	entry.rename(format)
 	if !t.protected {
 		return nil
+	}
+	if l.block == nil {
+		return errors.New("cenc: the file is encrypted, and there is no key")
 	}
 
 	var stsc []uint32

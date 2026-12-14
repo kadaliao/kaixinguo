@@ -35,6 +35,14 @@ type app struct {
 
 	settings *settingsForm // the settings dialog
 
+	// touch is whether fingers drive the app, as on phones and tablets;
+	// phone is whether the window is as small as a phone's, as of the last
+	// frame.
+	touch, phone bool
+	mine         string         // what a phone's 我的 page shows (mineFilters)
+	histRevs     map[string]int // the history's rev each of its grids was built from
+	refresh      ui.RefreshState
+
 	cacheDir string
 	dataDir  string
 
@@ -59,6 +67,7 @@ type app struct {
 	rankContents []model.RankContent
 	newDate      string
 	newDates     []string
+	newShown     string // the day last brought into view
 	hot          *model.HotSearch
 	hotLoading   bool
 	hotErr       error
@@ -130,6 +139,8 @@ func newApp(dataDir, cacheDir string) *app {
 		section:      "/discover",
 		recentOpen:   true,
 		sideShown:    1,
+		touch:        touchOS,
+		histRevs:     map[string]int{},
 		feeds:        map[string]*feed{},
 		series:       map[string]*seriesPage{},
 		futures:      map[string]*future{},
@@ -156,12 +167,39 @@ func newApp(dataDir, cacheDir string) *app {
 	return a
 }
 
-func main() {
-	dataDir, err := mygo.App.Path(mygo.PathUserData)
-	if err != nil {
-		log.Fatal(err)
+// An e2e build's self-test (selftest_e2e.go) sets these: where the app keeps
+// its files, so that the viewer's own stay as they are, and what has the
+// window before the app loads anything.
+var (
+	appDirs = userDirs
+	onStart func(*app)
+)
+
+// userDirs are the app's directories in the user's: its data and its cache.
+func userDirs() (data, cache string, err error) {
+	if data, err = mygo.App.Path(mygo.PathUserData); err != nil {
+		return "", "", err
 	}
-	cacheDir, err := mygo.App.Path(mygo.PathCache)
+	cache, err = mygo.App.Path(mygo.PathCache)
+	return data, cache, err
+}
+
+// windowSize is the size of the window at the first launch, on a screen
+// with work to itself beside the taskbar: 1180 by 760, or what fits with a
+// little room around. Windows centers a taller window with its title bar
+// above the screen, as on a laptop of 1080 lines at 150%, which has 672.
+func windowSize(work mygo.Rectangle) (width, height int) {
+	fit := func(want, least, room int) int {
+		if room <= 0 { // unknown
+			return want
+		}
+		return max(least, min(want, room-40))
+	}
+	return fit(1180, 780, work.Width), fit(760, 520, work.Height)
+}
+
+func main() {
+	dataDir, cacheDir, err := appDirs()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -186,12 +224,15 @@ func main() {
 		a.favs.store.flush()
 		a.blocked.store.flush()
 	})
-	useUpdater(a)
+	if !a.touch {
+		useUpdater(a)
+	}
 	mygo.App.WhenReady(func() {
+		width, height := windowSize(mygo.Screen.PrimaryDisplay().WorkArea)
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "开心果",
-			Width:     1180,
-			Height:    760,
+			Width:     width,
+			Height:    height,
 			MinWidth:  780,
 			MinHeight: 520,
 			StateKey:  "main",
@@ -203,14 +244,18 @@ func main() {
 			Vibrancy:             mygo.VibrancySidebar,
 			Content:              ui.View(a.view),
 		})
-		a.fullscreen = a.win.IsFullScreen()
+		// A phone's or a tablet's window always fills the screen: there the
+		// theater is the app's own, without the episodes beside the picture.
+		a.fullscreen = a.win.IsFullScreen() && !a.touch
 		a.newWebView = a.makeWebView
 		close(a.ready)
-		a.watchUpdates()
+		if !a.touch {
+			a.watchUpdates()
+		}
 		// The theater follows the window: entering full screen with the
 		// green button does what the theater button does.
 		a.win.OnEnterFullScreen(func() {
-			a.win.Update(func() { a.fullscreen = true })
+			a.win.Update(func() { a.fullscreen = !a.touch })
 		})
 		a.win.OnLeaveFullScreen(func() {
 			a.win.Update(func() {
@@ -222,6 +267,10 @@ func main() {
 				a.theaterShown = false
 			})
 		})
+		if onStart != nil {
+			onStart(a)
+			return
+		}
 		a.loadMore(a.home)
 	})
 	if err := mygo.App.Run(); err != nil {

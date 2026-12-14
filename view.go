@@ -2,8 +2,8 @@ package main
 
 import (
 	"fmt"
-	"net/url"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +19,6 @@ const (
 	cellBorder = 2   // the clear border GridView keeps around each cell
 	cellPadX   = 12  // room on each side of a poster in its cell
 	posterMinW = 176 // the narrowest a poster gets
-	cellMinW   = posterMinW + 2*(cellBorder+cellPadX)
 	// posterInset is where the first column's posters start, which the
 	// page's title and controls line up with.
 	posterInset = gridPadX + cellBorder + cellPadX
@@ -34,16 +33,53 @@ const (
 	coverMute = 0.4
 )
 
+// gridShape is the room around a grid's cards and how narrow they get.
+type gridShape struct {
+	padX     float32 // the grid's margin, outside its cells' own
+	cellPadX float32 // room on each side of a poster in its cell
+	posterW  float32 // the narrowest a poster gets
+}
+
+// shape is the grids' shape in the window as large as it is: on a phone's
+// screen, two posters fill the width.
+func (a *app) shape() gridShape {
+	if a.phone {
+		return gridShape{padX: phonePad - cellBorder - 6, cellPadX: 6, posterW: 124}
+	}
+	return gridShape{padX: gridPadX, cellPadX: cellPadX, posterW: posterMinW}
+}
+
+// chromeW is what a cell holds beside its poster.
+func (s gridShape) chromeW() float32 { return 2 * (cellBorder + s.cellPadX) }
+
+// cellW is the narrowest a cell gets.
+func (s gridShape) cellW() float32 { return s.posterW + s.chromeW() }
+
+// inset is where the first column's posters start, which the page's title
+// and controls line up with.
+func (s gridShape) inset() float32 { return s.padX + cellBorder + s.cellPadX }
+
 // gridMetrics is how a grid of cards fits the page: how many columns, as
 // GridView counts them, and how high each row, so that every poster is 3:4.
 func (a *app) gridMetrics(c *ui.Context) (cols int, rowH float32) {
-	w, _ := c.Size()
-	inner := w - sidebarWidth*a.sideShown - 1 - 2*gridPadX
+	s := a.shape()
+	w := pageWidth(c)
+	if !a.phone {
+		w -= sidebarWidth*a.sideShown + 1
+	}
+	inner := w - 2*s.padX
 	gap := c.Theme().Space(2)
-	cols = max(1, int((inner+gap)/(cellMinW+gap)))
+	cols = max(1, int((inner+gap)/(s.cellW()+gap)))
 	cellW := (inner - float32(cols-1)*gap) / float32(cols)
-	posterW := cellW - (cellMinW - posterMinW)
-	return cols, posterW*4/3 + cardChrome
+	return cols, (cellW-s.chromeW())*4/3 + cardChrome
+}
+
+// barHeight is the height of a page's title.
+func (a *app) barHeight() float32 {
+	if a.phone {
+		return phoneBarHeight
+	}
+	return titleBarHeight
 }
 
 // cardChrome is the height of a card's cell besides its poster: the
@@ -54,7 +90,6 @@ const cardChrome = 2*cellBorder + cardPadTop + cardTitleGap + cardLines + cardPa
 const cardLines = 41
 
 func (a *app) view(c *ui.Context) {
-	t := c.Theme()
 	vibrant := c.Vibrancy()
 	if vibrant {
 		c.Root().Background(ui.Transparent)
@@ -87,52 +122,20 @@ func (a *app) view(c *ui.Context) {
 		a.section = path
 	}
 
-	row := ui.Row(c).Fill().AlignItems(ui.Stretch)
-	a.sideShown = row.Animate("sidebar", b2f(!onPlayer), 280*time.Millisecond)
-	row.Children(func() {
-		// The sidebar slides away while the player shows.
-		w := sidebarWidth * a.sideShown
-		ui.Row(c).Width(w).Shrink(0).AlignItems(ui.Stretch).Clip().Children(func() {
-			side := ui.Column(c).Width(sidebarWidth).Shrink(0).Margin(0, 0, 0, w-sidebarWidth)
-			if !vibrant {
-				side.Background(t.Surface)
-			}
-			side.Children(func() { a.sidebar(c, vibrant) })
-		})
-		if w > 0.5 {
-			ui.Box(c).Width(1).Background(hairline(t))
-		}
-		a.router.View(c, func(r *ui.Route) {
-			switch {
-			case r.Match("/discover"):
-				r.Title("推荐")
-				a.gridPage(c, "推荐", a.home, nil, nil, 0, "暂时没有推荐")
-			case r.Match("/rank"):
-				r.Title("排行榜")
-				a.rankPage(c)
-			case r.Match("/new"):
-				r.Title("新剧上线")
-				a.newPage(c)
-			case r.Match("/search"):
-				r.Title("搜索")
-				a.searchPage(c, r.Query("q"))
-			case r.Match("/favorites"):
-				r.Title("收藏")
-				a.favoritesPage(c)
-			case r.Match("/series/{id}"):
-				r.Title("详情")
-				a.seriesView(c, r.Param("id"))
-			case r.Match("/play/{id}"):
-				r.Title("播放")
-				a.playerView(c, r.Param("id"))
-			}
-		}).Grow(1).MinWidth(0).Background(t.Background)
-	})
+	if a.phone = phoneSized(c); a.phone {
+		a.phoneView(c)
+	} else {
+		a.sidebarView(c, vibrant)
+	}
 
 	if !a.tutorialOn && !(onPlayer && a.playerTutorialOn) {
 		c.OnShortcut(ui.Cmd, ui.KeyF, func() {
 			if onPlayer {
 				a.leavePlayer()
+			}
+			if a.phone && a.router.Path() != "/search" {
+				a.openTab("/search")
+				return
 			}
 			a.searchField.Focus(c)
 		})
@@ -149,13 +152,68 @@ func (a *app) view(c *ui.Context) {
 	a.settingsDialog(c)
 }
 
+// sidebarView is the window on a desktop or a tablet: a page beside the
+// sidebar.
+func (a *app) sidebarView(c *ui.Context, vibrant bool) {
+	t := c.Theme()
+	onPlayer := a.onPlayer
+
+	row := ui.Row(c).Fill().AlignItems(ui.Stretch)
+	a.sideShown = row.Animate("sidebar", b2f(!onPlayer), 280*time.Millisecond)
+	row.Children(func() {
+		// The sidebar slides away while the player shows.
+		w := sidebarWidth * a.sideShown
+		ui.Row(c).Width(w).Shrink(0).AlignItems(ui.Stretch).Clip().Children(func() {
+			side := ui.Column(c).Width(sidebarWidth).Shrink(0).Margin(0, 0, 0, w-sidebarWidth)
+			if !vibrant {
+				side.Background(t.Surface)
+			}
+			side.Children(func() { a.sidebar(c, vibrant) })
+		})
+		if w > 0.5 {
+			ui.Box(c).Width(1).Background(hairline(t))
+		}
+		a.router.View(c, func(r *ui.Route) { a.route(c, r) }).Grow(1).MinWidth(0).Background(t.Background)
+	})
+}
+
+// route builds the page at the router's place.
+func (a *app) route(c *ui.Context, r *ui.Route) {
+	switch {
+	case r.Match("/discover"):
+		r.Title("推荐")
+		a.gridPage(c, "推荐", a.home, nil, nil, 0, "暂时没有推荐")
+	case r.Match("/rank"):
+		r.Title("排行榜")
+		a.rankPage(c)
+	case r.Match("/new"):
+		r.Title("新剧上线")
+		a.newPage(c)
+	case r.Match("/search"):
+		r.Title("搜索")
+		a.searchPage(c, r.Query("q"))
+	case r.Match("/favorites"):
+		r.Title("收藏")
+		a.favoritesPage(c)
+	case r.Match("/mine"):
+		r.Title("我的")
+		a.minePage(c)
+	case r.Match("/series/{id}"):
+		r.Title("详情")
+		a.seriesView(c, r.Param("id"))
+	case r.Match("/play/{id}"):
+		r.Title("播放")
+		a.playerView(c, r.Param("id"))
+	}
+}
+
 func (a *app) sidebar(c *ui.Context, vibrant bool) {
 	t := c.Theme()
 	ui.Box(c).Height(titleBarHeight).Shrink(0).DragWindow()
 	field := ui.SearchField(c.Key("search"), &a.query).Placeholder("搜索短剧").Label("搜索短剧").
 		Bind(&a.searchField).Margin(0, 12, 10, 12)
 	if field.Submitted() {
-		a.router.Push("/search?q=" + url.QueryEscape(strings.TrimSpace(a.query)))
+		a.search(false)
 	}
 
 	selected := a.section
@@ -255,6 +313,14 @@ func (a *app) sectionItem(c *ui.Context, selected, id string, icon *ui.SVG, labe
 // header is a page's title, level with the window controls, and what goes
 // beside it, clear of the window buttons Windows keeps at the right.
 func (a *app) header(c *ui.Context, title string, right func()) {
+	if a.phone {
+		if a.router.Path() == "/search" {
+			a.phoneSearchHeader(c, a.router.Query("q") != "")
+			return
+		}
+		a.phoneHeader(c, title, right)
+		return
+	}
 	end := max(posterInset, c.TitleBar().Right+12)
 	ui.Row(c).Height(titleBarHeight).Shrink(0).AlignItems(ui.Center).Gap(12).
 		Padding(0, end, 0, posterInset).DragWindow().Children(func() {
@@ -269,14 +335,14 @@ func (a *app) header(c *ui.Context, title string, right func()) {
 // gridPage is a page of posters under a header that the grid scrolls
 // under, with a row of controls under the title when it has them.
 func (a *app) gridPage(c *ui.Context, title string, f *feed, right, controls func(), controlsH float32, empty string) {
-	top := float32(titleBarHeight) + controlsH
+	top := a.barHeight() + controlsH
 	ui.Box(c).Fill().Children(func() {
 		a.cardGrid(c, f, top+12, empty)
 		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(top + 12).PassThrough().Material(glass.ScrollEdge{})
 		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Children(func() {
 			a.header(c, title, right)
 			if controls != nil {
-				ui.Row(c).Height(controlsH).AlignItems(ui.Start).Padding(0, posterInset).Children(controls)
+				ui.Row(c).Height(controlsH).AlignItems(ui.Start).Padding(0, a.shape().inset()).Children(controls)
 			}
 		})
 	})
@@ -284,8 +350,8 @@ func (a *app) gridPage(c *ui.Context, title string, f *feed, right, controls fun
 
 func (a *app) cardGrid(c *ui.Context, f *feed, top float32, empty string) {
 	cards := f.cards
-	favorites := f == a.favFeed
-	if !favorites {
+	own := f.own || f == a.favFeed
+	if !own {
 		cards = f.visibleCards(a.blocked)
 	}
 	if len(cards) == 0 {
@@ -294,12 +360,23 @@ func (a *app) cardGrid(c *ui.Context, f *feed, top float32, empty string) {
 	}
 	cols, rowH := a.gridMetrics(c)
 	n := len(cards)
-	ui.GridView(c, &f.grid, n, cellMinW, rowH, func(i int) {
-		a.card(c, cards[i], favorites)
+	s := a.shape()
+	grid := ui.GridView(c, &f.grid, n, s.cellW(), rowH, func(i int) {
+		a.card(c, cards[i], own)
 		if i >= n-cols*2 && f.more {
 			a.loadMore(f)
 		}
-	}).Fill().Padding(top, gridPadX, 32, gridPadX).ScrollbarInsets(top, 0, 0, 0)
+	}).Fill().Padding(top, s.padX, 32, s.padX).ScrollbarInsets(top, 0, 0, 0)
+	if a.touch && f == a.home {
+		// A pull brings fresh recommendations, before those showing.
+		if grid.PullToRefresh(&a.refresh) && !f.loading {
+			f.stale, f.err = true, nil
+			a.loadMore(f)
+		}
+		if !f.loading {
+			a.refresh.Refreshing = false
+		}
+	}
 }
 
 // feedState is what a feed with no series yet shows.
@@ -332,7 +409,9 @@ func (a *app) feedState(c *ui.Context, f *feed, top float32, empty string) {
 }
 
 // card is a series in a grid: its poster, title and a line about it.
-func (a *app) card(c *ui.Context, k card, fromFavorites bool) {
+// own is whether it is in a list of the viewer's, which says how far they
+// got; there is no blocking a series there.
+func (a *app) card(c *ui.Context, k card, own bool) {
 	t := c.Theme()
 	b := ui.ButtonBase(c.Key(k.ID)).Fill().Label(k.Title).Cursor(ui.CursorPointer)
 	hover := b.Hovered()
@@ -341,14 +420,17 @@ func (a *app) card(c *ui.Context, k card, fromFavorites bool) {
 		if m.Item(favLabel(saved)).Chosen() {
 			a.favs.toggle(favOf(k))
 		}
-		if !fromFavorites && m.Item("屏蔽这部剧").Chosen() {
+		if a.phone && a.router.Path() == "/mine" && a.mine != "fav" && m.Item("从最近播放移除").Chosen() {
+			a.hist.remove(k.ID)
+		}
+		if !own && m.Item("屏蔽这部剧").Chosen() {
 			a.blocked.add(k)
 		}
 	})
 	b.Children(func() {
-		ui.Column(c).Fill().Padding(cardPadTop, cellPadX, cardPadBottom, cellPadX).Gap(cardTitleGap).Children(func() {
+		ui.Column(c).Fill().Padding(cardPadTop, a.shape().cellPadX, cardPadBottom, a.shape().cellPadX).Gap(cardTitleGap).Children(func() {
 			poster := a.poster(c, k.Cover, 12, hover).Grow(1).MinHeight(0)
-			if fromFavorites {
+			if own {
 				if label, fraction, bar, ok := a.favoriteProgress(k); ok {
 					poster.Children(func() { a.watchOverlay(c, label, fraction, bar) })
 				}
@@ -541,7 +623,13 @@ func (a *app) rankPage(c *ui.Context) {
 			labels[i] = rc.Name
 		}
 		a.rankIdx = min(a.rankIdx, len(contents)-1)
-		ui.Segmented(c.Key("contents"), &a.rankIdx, labels...)
+		if a.phone { // no room for them all beside the title
+			chosen := labels[a.rankIdx]
+			ui.Select(c.Key("contents"), &chosen, labels).Width(112).Label("类型")
+			a.rankIdx = max(0, slices.Index(labels, chosen))
+		} else {
+			ui.Segmented(c.Key("contents"), &a.rankIdx, labels...)
+		}
 		if id := contents[a.rankIdx].ID; id != a.currentRankContent(contents) {
 			a.rankContent, a.rankBoard = id, ""
 		}
@@ -586,8 +674,17 @@ func (a *app) currentRankContent(contents []model.RankContent) string {
 }
 
 // chip is a capsule that chooses one of a few, as a chart or a day.
+// It reports a click on one not chosen yet.
 func (a *app) chip(c *ui.Context, key, label string, on bool, t *ui.Theme) bool {
-	b := ui.ButtonBase(c.Key(key)).Padding(5, 12).Radius(999).Label(label).Cursor(ui.CursorPointer)
+	return a.chipElement(c, key, label, on, t).Clicked() && !on
+}
+
+func (a *app) chipElement(c *ui.Context, key, label string, on bool, t *ui.Theme) ui.Element {
+	pad := float32(5)
+	if a.touch {
+		pad = 7
+	}
+	b := ui.ButtonBase(c.Key(key)).Padding(pad, 12).Radius(999).Label(label).Cursor(ui.CursorPointer)
 	switch {
 	case on:
 		b.Background(t.Text).TextColor(t.Background)
@@ -595,7 +692,7 @@ func (a *app) chip(c *ui.Context, key, label string, on bool, t *ui.Theme) bool 
 		b.Background(t.Text.Alpha(0.08))
 	}
 	b.Children(func() { ui.Text(c, label).FontSize(13).FontWeight(500).SingleLine() })
-	return b.Clicked() && !on
+	return b
 }
 
 func (a *app) newPage(c *ui.Context) {
@@ -616,7 +713,12 @@ func (a *app) newPage(c *ui.Context) {
 			ui.Row(c).Gap(4).Children(func() {
 				for _, d := range a.newDates {
 					on := d == a.newDate || (a.newDate == "" && d == today)
-					if a.chip(c, "day:"+d, dayLabel(d, today), on, t) {
+					day := a.chipElement(c, "day:"+d, dayLabel(d, today), on, t)
+					if on && a.newShown != d {
+						a.newShown = d
+						day.ScrollIntoView() // today is far along a phone's row
+					}
+					if day.Clicked() && !on {
 						a.newDate = d
 						if d == today {
 							a.newDate = ""
@@ -668,7 +770,9 @@ func (a *app) hotPage(c *ui.Context) {
 		a.loadHot()
 	}
 	ui.Box(c).Fill().Children(func() {
-		top := float32(titleBarHeight)
+		top := a.barHeight()
+		inset := a.shape().inset()
+		padX := a.shape().padX
 		switch {
 		case a.hot == nil && a.hotErr != nil:
 			ui.Column(c).Fill().Center().Gap(10).Children(func() {
@@ -682,7 +786,7 @@ func (a *app) hotPage(c *ui.Context) {
 			// The boards' cards are as large as the other pages' grids.
 			cols, rowH := a.gridMetrics(c)
 			gap := t.Space(2)
-			ui.Scroll(c).Fill().Padding(top, gridPadX, 32, gridPadX).ScrollbarInsets(top, 0, 0, 0).Children(func() {
+			ui.Scroll(c).Fill().Padding(top, padX, 32, padX).ScrollbarInsets(top, 0, 0, 0).Children(func() {
 				shown := false
 				for _, b := range a.hot.Boards {
 					items := a.blocked.visibleHotItems(b.Items)
@@ -690,7 +794,7 @@ func (a *app) hotPage(c *ui.Context) {
 						continue
 					}
 					shown = true
-					ui.Text(c, b.Name).FontSize(17).Bold().Margin(20, cellBorder+cellPadX, 6, cellBorder+cellPadX)
+					ui.Text(c, b.Name).FontSize(17).Bold().Margin(20, inset-padX, 6, inset-padX)
 					for r := 0; r < len(items); r += cols {
 						ui.Row(c).Gap(gap).PaddingY(gap / 2).Children(func() {
 							for i := r; i < r+cols; i++ {
@@ -734,6 +838,11 @@ func (a *app) loadHot() {
 // favoritesPage is the grid of saved series. It has no fetcher: the grid
 // is rebuilt from the list whenever that changes.
 func (a *app) favoritesPage(c *ui.Context) {
+	a.refreshFavFeed()
+	a.gridPage(c, "收藏", a.favFeed, nil, nil, 0, "还没有收藏。在剧集页点「收藏」，想看的就存下来。")
+}
+
+func (a *app) refreshFavFeed() {
 	if a.favFeed == nil || a.favRev != a.favs.rev {
 		f := newFeed(nil)
 		f.started = true
@@ -743,7 +852,6 @@ func (a *app) favoritesPage(c *ui.Context) {
 		f.add(page{cards: a.favs.cards()})
 		a.favFeed, a.favRev = f, a.favs.rev
 	}
-	a.gridPage(c, "收藏", a.favFeed, nil, nil, 0, "还没有收藏。在剧集页点「收藏」，想看的就存下来。")
 }
 
 // favLabel names the action on a series that is, or is not, saved.
@@ -797,7 +905,7 @@ type keyNames struct{ cmd, shift string }
 var keys = keyNamesFor(runtime.GOOS)
 
 func keyNamesFor(goos string) keyNames {
-	if goos == "darwin" {
+	if goos == "darwin" || goos == "ios" {
 		return keyNames{cmd: "⌘", shift: "⇧"}
 	}
 	return keyNames{cmd: "Ctrl+", shift: "Shift+"}

@@ -32,7 +32,11 @@ func TestUpdateBanner(t *testing.T) {
 // at launch, panicking otherwise.
 func TestUpdaterStrings(t *testing.T) {
 	s := updaterOptions.Strings[updaterOptions.Language]
-	for text, n := range map[string]int{s.Available: 1, s.UnavailableMessage: 1, s.ReadyMessage: 2} {
+	texts := map[string]int{s.Available: 1, s.ReadyMessage: 2}
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		texts[updateUnavailable(goos)] = 1
+	}
+	for text, n := range texts {
 		args := make([]any, n)
 		for i := range args {
 			args[i] = "x"
