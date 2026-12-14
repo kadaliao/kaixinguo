@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/beilunyang/openhongguo/sdk/model"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -138,5 +139,21 @@ func TestStaleFeedMerges(t *testing.T) {
 	}
 	if got := strings.Join(ids, ","); got != "d,b,a,c" || f.cursor != "next" || f.stale {
 		t.Fatalf("cards %s, cursor %q, stale %v", got, f.cursor, f.stale)
+	}
+}
+
+// The first window fits the screen, title bar and all.
+func TestWindowSize(t *testing.T) {
+	for _, tc := range []struct{ w, h, width, height int }{
+		{1920, 1032, 1180, 760},
+		{1280, 672, 1180, 632}, // 1080 lines at 150%
+		{1366, 720, 1180, 680},
+		{1024, 720, 984, 680},
+		{640, 400, 780, 520}, // no smaller than the window can be
+		{0, 0, 1180, 760},    // a system that does not say
+	} {
+		if w, h := windowSize(mygo.Rectangle{Width: tc.w, Height: tc.h}); w != tc.width || h != tc.height {
+			t.Errorf("on %d by %d the window is %d by %d, want %d by %d", tc.w, tc.h, w, h, tc.width, tc.height)
+		}
 	}
 }

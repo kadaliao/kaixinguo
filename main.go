@@ -184,6 +184,20 @@ func userDirs() (data, cache string, err error) {
 	return data, cache, err
 }
 
+// windowSize is the size of the window at the first launch, on a screen
+// with work to itself beside the taskbar: 1180 by 760, or what fits with a
+// little room around. Windows centers a taller window with its title bar
+// above the screen, as on a laptop of 1080 lines at 150%, which has 672.
+func windowSize(work mygo.Rectangle) (width, height int) {
+	fit := func(want, least, room int) int {
+		if room <= 0 { // unknown
+			return want
+		}
+		return max(least, min(want, room-40))
+	}
+	return fit(1180, 780, work.Width), fit(760, 520, work.Height)
+}
+
 func main() {
 	dataDir, cacheDir, err := appDirs()
 	if err != nil {
@@ -214,10 +228,11 @@ func main() {
 		useUpdater(a)
 	}
 	mygo.App.WhenReady(func() {
+		width, height := windowSize(mygo.Screen.PrimaryDisplay().WorkArea)
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "开心果",
-			Width:     1180,
-			Height:    760,
+			Width:     width,
+			Height:    height,
 			MinWidth:  780,
 			MinHeight: 520,
 			StateKey:  "main",
