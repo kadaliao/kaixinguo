@@ -207,7 +207,7 @@ func TestPlayerControlsAreTheBottomBar(t *testing.T) {
 		"width:min(680px,calc(100% - 24px));box-sizing:border-box",
 		"background:rgba(24,24,26,.42)",
 		"#seek{flex:0 1 320px",
-		"const hideAfter = 2000;",
+		"const hideAfter = touch ? 3500 : 2000;",
 	} {
 		if !strings.Contains(playerHTML, want) {
 			t.Fatalf("the player bar no longer has %q", want)
@@ -406,28 +406,6 @@ func TestPlayerWithoutWebView(t *testing.T) {
 	click(t, tt, "重试")
 	if tries != 2 || !tt.HasText(want) {
 		t.Fatalf("%d tries: %q", tries, tt.Texts())
-	}
-}
-
-// A video the web view cannot decode, as HEVC in a WebView2 without the
-// HEVC Video Extensions, names the extension; other failures keep the
-// plain message.
-func TestPlayerNamesMissingHEVC(t *testing.T) {
-	if !strings.Contains(playerHTML, `canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')`) ||
-		!strings.Contains(playerHTML, "'&hevc=0'") {
-		t.Fatal("the player page does not tell whether it decodes HEVC")
-	}
-	a, tt := playerApp(t)
-	a.onPlayerEvent(url.Values{"type": {"error"}, "ep": {"e1"}, "msg": {"4"}, "hevc": {"0"}})
-	tt.Frame()
-	if a.cur.state != playFailed || !tt.HasText("「HEVC 视频扩展」") {
-		t.Fatalf("state %v: %q", a.cur.state, tt.Texts())
-	}
-	a.cur.state = playPlaying
-	a.onPlayerEvent(url.Values{"type": {"error"}, "ep": {"e1"}, "msg": {"2"}})
-	tt.Frame()
-	if !tt.HasText("视频加载失败，请重试") || tt.HasText("HEVC") {
-		t.Fatalf("a network failure reads %q", tt.Texts())
 	}
 }
 

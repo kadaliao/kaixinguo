@@ -24,21 +24,27 @@ func (a *app) seriesView(c *ui.Context, id string) {
 			})
 		case sp.series == nil:
 			ui.Column(c).Fill().Center().Children(func() { ui.Spinner(c).FontSize(20).Label("正在加载") })
+		case a.phone:
+			a.phoneSeries(c, sp)
 		default:
 			a.seriesBody(c, sp)
 		}
 		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(titleBarHeight).DragWindow()
-		a.backButton(c, 18)
+		a.backButton(c)
 	})
 }
 
 // backButton is a round button of glass that goes back. The series page
 // sits beside the sidebar, where there are no traffic lights to avoid.
-func (a *app) backButton(c *ui.Context, left float32) {
+func (a *app) backButton(c *ui.Context) {
+	left, size := float32(18), float32(30)
+	if a.touch {
+		left, size = 12, 40
+	}
 	if !a.router.CanGoBack() {
 		return
 	}
-	b := ui.ButtonBase(c.Key("back")).Absolute().Top((titleBarHeight-30)/2).Left(left).Size(30, 30).Radius(15).
+	b := ui.ButtonBase(c.Key("back")).Absolute().Top((max(a.barHeight(), size+8)-size)/2).Left(left).Size(size, size).Radius(size / 2).
 		Center().Material(glass.Glass{Interactive: true}).Label("返回").Tooltip("返回").Cursor(ui.CursorPointer)
 	b.Children(func() { ui.Icon(c, iconBack).Size(15, 15) })
 	if b.Clicked() {
@@ -81,7 +87,7 @@ func (a *app) seriesBody(c *ui.Context, sp *seriesPage) {
 						ui.Text(c, s.Description).FontSize(13).LineHeight(1.6).MaxLines(4).MaxWidth(640).
 							TextColor(t.Text.Alpha(0.86)).Selectable()
 					}
-					ui.Row(c).Gap(10).Margin(10, 0, 0, 0).Children(func() {
+					ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
 						if len(sp.episodes) > 0 {
 							id, n, start, label := a.resumePoint(sp)
 							if a.playButton(c, label) {
@@ -122,10 +128,18 @@ func metaLine(s *model.Series) string {
 	return strings.Join(parts, "  ·  ")
 }
 
+// buttonPad is the room above and below a button's label: more for fingers.
+func (a *app) buttonPad() float32 {
+	if a.touch {
+		return 12
+	}
+	return 8
+}
+
 // playButton is the accent button with a play glyph.
 func (a *app) playButton(c *ui.Context, label string) bool {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key("play")).Padding(8, 20, 8, 16).Radius(9).Label(label).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase(c.Key("play")).Center().Padding(a.buttonPad(), 20, a.buttonPad(), 16).Radius(9).Label(label).Cursor(ui.CursorPointer)
 	bg := t.Accent
 	if b.Pressed() {
 		bg = t.AccentPressed
@@ -136,7 +150,7 @@ func (a *app) playButton(c *ui.Context, label string) bool {
 	b.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconPlay).Size(13, 13)
-			ui.Text(c, label).FontSize(14).FontWeight(600)
+			ui.Text(c, label).FontSize(14).FontWeight(600).NoWrap()
 		})
 	})
 	return b.Clicked()
@@ -153,7 +167,7 @@ func (a *app) favButton(c *ui.Context, sp *seriesPage) {
 	// The label names the action, not the state, and says which: the
 	// sidebar has a 收藏 of its own.
 	action := favLabel(saved) + "这部剧"
-	b := ui.ButtonBase(c.Key("fav")).Padding(8, 18, 8, 15).Radius(9).Label(action).
+	b := ui.ButtonBase(c.Key("fav")).Center().Grow(b2f(a.phone)).Padding(a.buttonPad(), 18, a.buttonPad(), 15).Radius(9).Label(action).
 		Tooltip(action).Cursor(ui.CursorPointer)
 	switch {
 	case b.Pressed():
@@ -170,7 +184,7 @@ func (a *app) favButton(c *ui.Context, sp *seriesPage) {
 				ic = iconStarOn
 			}
 			ui.Icon(c, ic).Size(14, 14)
-			ui.Text(c, label).FontSize(14).FontWeight(600)
+			ui.Text(c, label).FontSize(14).FontWeight(600).NoWrap()
 		})
 	})
 	if b.Clicked() {
@@ -198,7 +212,7 @@ func (a *app) wantButton(c *ui.Context, sp *seriesPage) {
 	if want {
 		action = "从最近播放的想看移除"
 	}
-	b := ui.ButtonBase(c.Key("want")).Padding(8, 18, 8, 15).Radius(9).Label(label).
+	b := ui.ButtonBase(c.Key("want")).Center().Grow(b2f(a.phone)).Padding(a.buttonPad(), 18, a.buttonPad(), 15).Radius(9).Label(label).
 		Tooltip(action).Cursor(ui.CursorPointer)
 	switch {
 	case b.Pressed():
@@ -211,7 +225,7 @@ func (a *app) wantButton(c *ui.Context, sp *seriesPage) {
 	b.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconClock).Size(14, 14)
-			ui.Text(c, label).FontSize(14).FontWeight(600)
+			ui.Text(c, label).FontSize(14).FontWeight(600).NoWrap()
 		})
 	})
 	if !b.Clicked() {
@@ -236,7 +250,12 @@ func (a *app) episodeGrid(c *ui.Context, sp *seriesPage) {
 	if w, ok := a.hist.get(sp.id); ok {
 		cur = w.Episode
 	}
-	ui.Column(c).Padding(6, 44, 44, 44).Gap(16).Children(func() {
+	pad, width := float32(44), float32(56)
+	if a.phone {
+		pad = phonePad
+		width = chipWidth(pageWidth(c)-2*pad, 8, 56)
+	}
+	ui.Column(c).Padding(6, pad, 44, pad).Gap(16).Children(func() {
 		// The other seasons, in the same place: Back still leaves the series.
 		a.seasonPicker(c, sp, func(se model.Season) { a.router.Replace("/series/" + se.SeriesID) })
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -254,7 +273,7 @@ func (a *app) episodeGrid(c *ui.Context, sp *seriesPage) {
 		ui.Row(c).Wrap().Gap(8).Children(func() {
 			for _, e := range eps[lo:hi] {
 				watched, progress := w.episodeState(e.Number)
-				if a.episodeChip(c, e, e.Number == cur, watched, progress, 56, t).Clicked() && e.Playable {
+				if a.episodeChip(c, e, e.Number == cur, watched, progress, width, t).Clicked() && e.Playable {
 					a.play(sp.id, e.Number, w.episodeStart(e.Number))
 				}
 			}
@@ -346,7 +365,11 @@ func (a *app) partRange(sp *seriesPage) (int, int) {
 // one the viewer is on. Watched episodes carry a check; a partly watched
 // one a line at the bottom.
 func (a *app) episodeChip(c *ui.Context, e model.Episode, current, watched bool, progress float64, width float32, t *ui.Theme) ui.Element {
-	b := ui.ButtonBase(c.Key(e.ID)).Size(width, 38).Radius(9).Center().Label(fmt.Sprintf("第 %d 集", e.Number))
+	height := float32(38)
+	if a.touch {
+		height = 44
+	}
+	b := ui.ButtonBase(c.Key(e.ID)).Size(width, height).Radius(9).Center().Label(fmt.Sprintf("第 %d 集", e.Number))
 	switch {
 	case current:
 		b.Background(t.Accent).TextColor(t.AccentText)

@@ -37,6 +37,7 @@ const historyMax = 200
 type history struct {
 	store *store[watch]
 	list  []watch
+	rev   int // grows with each change
 }
 
 func loadHistory(dir string) *history {
@@ -90,6 +91,7 @@ func (h *history) record(w watch) {
 		list = list[:historyMax]
 	}
 	h.list = list
+	h.rev++
 	h.store.put(list)
 }
 
@@ -101,6 +103,7 @@ func (h *history) remove(id string) {
 		}
 	}
 	h.list = list
+	h.rev++
 	h.store.put(list)
 }
 

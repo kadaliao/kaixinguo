@@ -8,7 +8,7 @@ import (
 )
 
 // tutorialSeen and playerTutorialSeen report whether a tour has been
-// finished on this Mac. A missing or unreadable marker means it has not:
+// finished on this device. A missing or unreadable marker means it has not:
 // the tour is there to be read, not to be skipped because a file could
 // not be read.
 func tutorialSeen(dir string) bool       { return markerSeen(dir, "tutorial") }
@@ -36,7 +36,7 @@ func (a *app) finishTutorial() {
 
 // tutorialNext goes to the next page, or closes the last one.
 func (a *app) tutorialNext() {
-	if a.tutorialStep < len(tutorialSteps)-1 {
+	if a.tutorialStep < len(a.tutorialSteps())-1 {
 		a.tutorialStep++
 		return
 	}
@@ -55,7 +55,7 @@ func (a *app) finishPlayerTutorial() {
 
 // playerTutorialNext goes to the next page, or closes the last one.
 func (a *app) playerTutorialNext() {
-	if a.playerTutorialStep < len(playerTutorialSteps)-1 {
+	if a.playerTutorialStep < len(a.playerTutorialSteps())-1 {
 		a.playerTutorialStep++
 		return
 	}
@@ -67,9 +67,61 @@ type tutorialStep struct {
 	body  string
 }
 
-// tutorialSteps is the first launch's tour: the few things the rest of the
+// tutorialSteps is the first launch's tour, as the app is used here.
+func (a *app) tutorialSteps() []tutorialStep {
+	switch {
+	case a.phone:
+		return phoneTutorialSteps
+	case a.touch:
+		return append([]tutorialStep{tabletTutorialStep}, phoneTutorialSteps[1:]...)
+	}
+	return desktopTutorialSteps
+}
+
+// playerTutorialSteps is the player's own first visit.
+func (a *app) playerTutorialSteps() []tutorialStep {
+	if a.touch {
+		return touchPlayerTutorialSteps
+	}
+	return desktopPlayerTutorialSteps
+}
+
+var phoneTutorialSteps = []tutorialStep{
+	{
+		title: "找剧",
+		body:  "推荐、排行榜和新剧都在底部；点「搜索」按剧名找，也能看看大家在搜什么。",
+	},
+	{
+		title: "收藏和续播",
+		body:  "剧集页点「收藏」，或长按封面；看过的剧都在「我的」里，点一下接着看。",
+	},
+}
+
+// tabletTutorialStep is where things are beside a tablet's sidebar.
+var tabletTutorialStep = tutorialStep{
+	title: "找剧",
+	body:  "推荐、排行榜和新剧都在侧栏，侧栏顶部可以搜索；看过的剧也在侧栏里。",
+}
+
+// touchPlayerTutorialSteps are what fingers do in the player.
+var touchPlayerTutorialSteps = []tutorialStep{
+	{
+		title: "轻点画面",
+		body:  "轻点一下出现播放栏，再点一下暂停或继续；播放栏过一会儿自己收起。",
+	},
+	{
+		title: "上下滑动换集",
+		body:  "上滑看下一集，下滑回上一集；右上角的「选集」能跳到任意一集。",
+	},
+	{
+		title: "按住快进",
+		body:  "按住画面以两倍速播放，松开恢复。倍速、弹幕和小窗都在底部播放栏里。",
+	},
+}
+
+// desktopTutorialSteps is the first launch's tour: the few things the rest of the
 // app does not make obvious by itself.
-var tutorialSteps = []tutorialStep{
+var desktopTutorialSteps = []tutorialStep{
 	{
 		title: "找剧",
 		body:  "推荐、排行榜和新剧都在侧栏，" + keys.cmd + "F 随时搜索。",
@@ -88,9 +140,9 @@ var tutorialSteps = []tutorialStep{
 	},
 }
 
-// playerTutorialSteps is the player's own first visit: the controls that
+// desktopPlayerTutorialSteps is the player's own first visit: the controls that
 // are not obvious until one has used them.
-var playerTutorialSteps = []tutorialStep{
+var desktopPlayerTutorialSteps = []tutorialStep{
 	{
 		title: "双击进出影院",
 		body:  "播放时双击视频，进入或退出全屏影院；也可以点右上角的「影院 / 退出影院」。",
@@ -111,7 +163,7 @@ var playerTutorialSteps = []tutorialStep{
 
 // tutorial shows the app's first launch tour.
 func (a *app) tutorial(c *ui.Context) {
-	a.tour(c, "新手教程", tutorialSteps, a.tutorialStep, "开始使用",
+	a.tour(c, "新手教程", a.tutorialSteps(), a.tutorialStep, "开始使用",
 		func() {
 			if a.tutorialStep > 0 {
 				a.tutorialStep--
@@ -123,7 +175,7 @@ func (a *app) tutorial(c *ui.Context) {
 // playerTutorial shows the player's first visit tour over the paused
 // video.
 func (a *app) playerTutorial(c *ui.Context) {
-	a.tour(c, "播放器新手指南", playerTutorialSteps, a.playerTutorialStep, "开始观看",
+	a.tour(c, "播放器新手指南", a.playerTutorialSteps(), a.playerTutorialStep, "开始观看",
 		func() {
 			if a.playerTutorialStep > 0 {
 				a.playerTutorialStep--
@@ -145,7 +197,7 @@ func (a *app) tour(c *ui.Context, title string, steps []tutorialStep, step int, 
 		back := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			Background(ui.RGBA(0, 0, 0, 0.58)).Center().Modal()
 		back.Children(func() {
-			card := ui.Column(c.Key("tutorial")).Width(480).Padding(26, 30, 20, 30).
+			card := ui.Column(c.Key("tutorial")).Width(min(480, pageWidth(c)-32)).Padding(26, 30, 20, 30).
 				Background(t.Surface).Radius(16).
 				Shadow(0, 20, 52, 8, ui.RGBA(0, 0, 0, 0.45)).
 				Role(ui.RoleDialog).Label(title)

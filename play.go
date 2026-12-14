@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -185,11 +187,39 @@ func (a *app) streamURL(f *future) (string, error) {
 			return "", err
 		}
 	}
-	urls := []string{s.URL}
+	return a.proxy.add(streamURLs(s), streamURLs(softStream(pb, s)), key), nil
+}
+
+// streamURLs are where a stream's file is: its URL and its backup.
+func streamURLs(s model.Stream) []string {
+	var urls []string
+	if s.URL != "" {
+		urls = append(urls, s.URL)
+	}
 	if s.BackupURL != "" && s.BackupURL != s.URL {
 		urls = append(urls, s.BackupURL)
 	}
-	return a.proxy.add(urls, key), nil
+	return urls
+}
+
+// softStream is the best of the model's streams the app can decode itself:
+// the largest up to softHeight. It is the zero Stream when best, the one
+// chosen for the web view, is it already or there is no other.
+func softStream(pb *model.Playback, best model.Stream) model.Stream {
+	side := func(s model.Stream) int { return min(s.Width, s.Height) }
+	var soft model.Stream
+	if side(best) <= softHeight {
+		return soft
+	}
+	for _, s := range pb.Streams {
+		if s.URL == "" || s.HLS || s.Dash || s.Protected != best.Protected || side(s) == 0 || side(s) > softHeight {
+			continue
+		}
+		if side(s) > side(soft) || side(s) == side(soft) && s.Bitrate > soft.Bitrate {
+			soft = s
+		}
+	}
+	return soft
 }
 
 // step plays the episode d after the one playing, if there is one.
@@ -276,11 +306,19 @@ func (a *app) onPlayerEvent(q url.Values) {
 		}
 	case "error":
 		p.state, p.msg = playFailed, "视频加载失败，请重试"
-		if q.Get("hevc") == "0" { // only where the web view has no HEVC: macOS always has it
-			p.msg = "这台电脑播放不了 HEVC 视频，可以在 Microsoft Store 装上「HEVC 视频扩展」后再试"
+		if q.Get("aac") == "0" { // the picture the app can decode itself, the sound it can't
+			p.msg = noSound(runtime.GOOS)
 		}
 		delete(a.futures, ep.ID)
 	}
+}
+
+// noSound says what a system whose web view has no AAC decoder lacks.
+func noSound(goos string) string {
+	if goos == "linux" {
+		return "系统缺少 AAC 解码器，装上 GStreamer 的 libav 插件（Debian、Ubuntu 上是 gstreamer1.0-libav）后重启开心果"
+	}
+	return "系统缺少 AAC 解码器；Windows N 版请在「可选功能」里装上媒体功能包"
 }
 
 func (a *app) recordWatch(sp *seriesPage, n int, pos, dur float64, finished bool) {
@@ -359,13 +397,31 @@ func (a *app) makeWebView(opts mygo.WebViewOptions) (*mygo.WebView, error) {
 	return a.win.NewWebView(opts)
 }
 
+// playerQuery is what the page can't find out, or finds out wrong: that
+// fingers drive the app (an emulator says it has a mouse), and, with
+// KX_SOFT=1, that it is to leave the picture to the app, as on systems
+// without an HEVC decoder.
+func (a *app) playerQuery() string {
+	q := url.Values{}
+	if a.touch {
+		q.Set("touch", "1")
+	}
+	if os.Getenv("KX_SOFT") != "" {
+		q.Set("soft", "1")
+	}
+	if len(q) == 0 {
+		return ""
+	}
+	return "?" + q.Encode()
+}
+
 // ensureWebView makes the player's web view, once.
 func (a *app) ensureWebView() {
 	if a.web != nil || a.newWebView == nil {
 		return
 	}
 	web, err := a.newWebView(mygo.WebViewOptions{
-		URL:             a.proxy.playerURL(),
+		URL:             a.proxy.playerURL() + a.playerQuery(),
 		BackgroundColor: "#000000",
 		Page: mygo.PageOptions{
 			Autoplay:         mygo.AutoplayAllow,

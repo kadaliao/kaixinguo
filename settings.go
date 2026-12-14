@@ -33,7 +33,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Modal(c, &f.open, func() {
-		ui.Column(c).Width(440).Gap(14).Children(func() {
+		ui.Column(c).Width(min(440, pageWidth(c)-72)).Gap(14).Children(func() {
 			if f.showBlocked {
 				a.blockedSettings(c)
 				return

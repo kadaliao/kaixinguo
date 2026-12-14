@@ -1,7 +1,8 @@
 //go:build darwin
 
 // Package imageio decodes the pictures Go's image packages can't, such as
-// HEIC covers, with macOS's ImageIO, called through purego (no cgo).
+// HEIC covers, with the ImageIO of macOS and iOS, called through purego
+// (no cgo).
 package imageio
 
 import (

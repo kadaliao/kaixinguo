@@ -59,6 +59,7 @@ type feed struct {
 	errAt    time.Time
 	tries    int // retries made by themselves since the last success
 	grid     ui.GridState
+	own      bool   // the viewer's own list, which shows blocked series too
 	filtered []card // the visible cards at blockRev, until the next page arrives
 	blockRev int
 	onPage   func(page)
@@ -306,8 +307,9 @@ type seriesPage struct {
 	episodes  []model.Episode
 	loading   bool
 	err       error
-	part      int // which hundred of episodes shows
-	lastShown int // the episode the player last brought into view
+	part      int  // which hundred of episodes shows
+	lastShown int  // the episode the player last brought into view
+	described bool // the whole description shows, on a phone
 
 	// The seasons of the series, the same list on each season's page.
 	seasons        []model.Season

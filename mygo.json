@@ -2,9 +2,32 @@
   "name": "开心果",
   "identifier": "com.kadaliao.kaixinguo",
   "version": "0.10.0",
+  "license": "MIT",
   "out": "build",
   "updates": {
     "publicKey": "gA0G+GwNuhQzP4I5TriLK5w1mPnqCMaVyfXFjElAVaY=",
     "github": "kadaliao/kaixinguo"
+  },
+  "windows": {
+    "installDirName": "Kaixinguo"
+  },
+  "linux": {
+    "maintainer": "Kada Liao",
+    "comment": "安静看短剧",
+    "categories": ["AudioVideo", "Video", "Player"],
+    "command": "kaixinguo",
+    "depends": {
+      "deb": ["gstreamer1.0-plugins-good", "gstreamer1.0-libav"],
+      "rpm": ["gstreamer1-plugins-good", "gstreamer1-plugin-libav"],
+      "arch": ["gst-plugins-good", "gst-libav"]
+    }
+  },
+  "ios": {
+    "infoPlist": {
+      "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true }
+    }
+  },
+  "android": {
+    "identifier": "com.kadaliao.kaixinguo.mygo"
   }
 }

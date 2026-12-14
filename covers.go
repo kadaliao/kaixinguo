@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -29,8 +28,8 @@ const coverWidth = 400
 const coverIdle = time.Minute
 
 // coverRetry is how long a cover that failed to load waits before a frame
-// tries it again. Without the wait a cover the system cannot decode, as
-// HEIC on a Windows without the HEIF extension, downloads on every frame.
+// tries it again. Without the wait a cover that does not decode downloads
+// on every frame.
 const coverRetry = time.Minute
 
 // covers downloads posters once, keeps them on disk as JPEG, and shows
@@ -162,12 +161,7 @@ func (cs *covers) bitmap(k, raw string) (bmp *ui.Bitmap, fresh bool, err error) 
 	if err != nil {
 		return nil, true, err
 	}
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		bmp, err := ui.DecodeBitmap(data) // no HEIC here
-		return bmp, true, err
-	}
-	// ImageIO on macOS and WIC on Windows read HEIC, which the CDN serves,
-	// and scale it down.
+	// The CDN serves HEIC, which ui.DecodeBitmap does not read.
 	img, err := imageio.Decode(data, coverWidth)
 	if err != nil {
 		return nil, true, err

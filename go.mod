@@ -7,7 +7,9 @@ tool github.com/egoist/mygo/cmd/mygo
 require (
 	github.com/beilunyang/openhongguo v0.4.1
 	github.com/ebitengine/purego v0.11.3
-	github.com/egoist/mygo v0.10.0
+	github.com/egoist/mygo v0.11.1
+	github.com/gen2brain/h265 v0.3.2
+	golang.org/x/image v0.49.0
 )
 
 require (
@@ -18,10 +20,9 @@ require (
 	github.com/ulikunitz/xz v0.5.15 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
-	golang.org/x/image v0.46.0 // indirect
 	golang.org/x/net v0.59.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
 
 replace github.com/beilunyang/openhongguo => github.com/kadaliao/openhongguo v0.4.1-kx.4

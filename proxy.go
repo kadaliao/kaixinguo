@@ -30,6 +30,7 @@ type proxy struct {
 	mu      sync.Mutex
 	streams map[string]*stream
 	order   []string
+	soft    *softSession // what decodes the picture, where the web view can't
 }
 
 // stream is one episode's file on the CDN.
@@ -37,11 +38,23 @@ type stream struct {
 	urls []string
 	key  []byte // nil for a clear file
 
+	soft *stream // the same episode at the size the app decodes itself; nil for this one
+
 	mu     sync.Mutex
 	ready  bool
 	size   int64
 	layout *cenc.Layout
-	good   int // the URL that answered
+	good   int          // the URL that answered
+	video  *cenc.Video  // the pictures, once the app decodes them itself,
+	sound  *cenc.Layout // and the layout that hides them from the web view
+}
+
+// forSoft is the stream the app decodes itself.
+func (s *stream) forSoft() *stream {
+	if s.soft != nil {
+		return s.soft
+	}
+	return s
 }
 
 func newProxy(onEvent func(url.Values)) (*proxy, error) {
@@ -70,12 +83,17 @@ func randomHex(n int) string {
 func (p *proxy) playerURL() string { return p.base + "/player" }
 
 // add makes the file at urls (a CDN URL and its backup) playable, and
-// returns the URL the web view plays it from.
-func (p *proxy) add(urls []string, key []byte) string {
+// returns the URL the web view plays it from. soft, when it is not empty,
+// is the episode's file to decode where the web view cannot.
+func (p *proxy) add(urls, soft []string, key []byte) string {
 	token := randomHex(8)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.streams[token] = &stream{urls: urls, key: key}
+	s := &stream{urls: urls, key: key}
+	if len(soft) > 0 {
+		s.soft = &stream{urls: soft, key: key}
+	}
+	p.streams[token] = s
 	p.order = append(p.order, token)
 	// Keep the last few: the one playing, and one the player may still read.
 	for len(p.order) > 4 {
@@ -106,27 +124,42 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.onEvent(r.URL.Query())
 		}
 		w.WriteHeader(http.StatusNoContent)
-	case strings.HasPrefix(rest, "v/"):
-		token := strings.TrimSuffix(strings.TrimPrefix(rest, "v/"), ".mp4")
+	case len(rest) > 2 && rest[1] == '/' && strings.HasSuffix(rest, ".mp4"):
 		p.mu.Lock()
-		s := p.streams[token]
+		s := p.streams[strings.TrimSuffix(rest[2:], ".mp4")]
 		p.mu.Unlock()
 		if s == nil {
 			http.NotFound(w, r)
 			return
 		}
-		p.serveStream(w, r, s)
+		switch rest[0] {
+		case 'v': // the episode
+			if err := p.prepare(r.Context(), s); err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			p.serveStream(w, r, s, s.layout)
+		case 's': // its sound alone
+			s = s.forSoft()
+			if err := p.prepareSoft(r.Context(), s); err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			p.serveStream(w, r, s, s.sound)
+		case 'f': // its pictures, decoded
+			p.serveFrames(w, r, s.forSoft())
+		default:
+			http.NotFound(w, r)
+		}
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func (p *proxy) serveStream(w http.ResponseWriter, r *http.Request, s *stream) {
+// serveStream answers with the range of s the request asks for, as layout,
+// if any, makes it.
+func (p *proxy) serveStream(w http.ResponseWriter, r *http.Request, s *stream, layout *cenc.Layout) {
 	ctx := r.Context()
-	if err := p.prepare(ctx, s); err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
 	start, end, partial, ok := parseRange(r.Header.Get("Range"), s.size)
 	if !ok {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", s.size))
@@ -162,8 +195,8 @@ func (p *proxy) serveStream(w http.ResponseWriter, r *http.Request, s *stream) {
 		n, err := body.Read(buf[:min(int64(len(buf)), end-pos+1)])
 		if n > 0 {
 			chunk := buf[:n]
-			if s.layout != nil {
-				s.layout.Decrypt(chunk, pos)
+			if layout != nil {
+				layout.Decrypt(chunk, pos)
 			}
 			if _, werr := w.Write(chunk); werr != nil {
 				return // the player let go of this range
@@ -329,9 +362,13 @@ func parseRange(h string, size int64) (start, end int64, partial, ok bool) {
 // makes to it. It tells the app what the video does through /event.
 const playerHTML = `<!doctype html>
 <html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;-webkit-user-select:none;cursor:default}
-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;outline:none}
+video,#pic{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;outline:none}
+#pic{display:none;pointer-events:none}
+body.soft #pic{display:block}
+body.soft #pip{display:none}
 #hud{position:fixed;top:64px;left:50%;transform:translateX(-50%);padding:7px 14px;border-radius:9px;
   background:rgba(18,18,20,.78);color:#fff;font:500 12px/1 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei UI",sans-serif;
   letter-spacing:.02em;opacity:0;transition:opacity .16s ease;pointer-events:none;z-index:3;white-space:nowrap}
@@ -387,8 +424,27 @@ body.dmoff #dm,body.pip #dm{display:none}
 #dmbtn .slash{display:none}
 body.dmoff #dmbtn{color:rgba(255,255,255,.5)}
 body.dmoff #dmbtn .slash{display:block}
+/* Fingers: larger targets, the progress on a row of its own, and no volume,
+   which the phone's buttons set. */
+body.touch{-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+body.touch video{touch-action:none}
+body.touch #bar{width:calc(100% - 20px);max-width:560px;padding:8px 12px;gap:2px;flex-direction:column-reverse;touch-action:none}
+body.touch #transport{height:48px;gap:4px;justify-content:space-between}
+body.touch #track{height:32px;gap:10px}
+body.touch #bar .ctl{width:44px;height:44px}
+body.touch #bar .ctl svg{width:22px;height:22px}
+body.touch #transport #play{width:48px;height:48px;border-radius:24px}
+body.touch #bar .time{font-size:12px;min-width:36px}
+body.touch #seek{flex:1;width:auto;height:28px;background:transparent}
+body.touch #seek::-webkit-slider-runnable-track{height:4px;border-radius:2px;
+  background:linear-gradient(to right,rgba(255,255,255,.92) var(--p,0%),rgba(255,255,255,.22) var(--p,0%))}
+body.touch #seek::-webkit-slider-thumb{width:18px;height:18px;margin-top:-7px;opacity:1}
+body.touch #mute,body.touch #vol{display:none}
+body.touch #rates{left:0;transform:none}
+body.touch #rates button{height:40px;font-size:14px;min-width:84px}
 </style></head>
-<body><video id="v" playsinline preload="auto"></video>
+<body><video id="v" playsinline webkit-playsinline preload="auto"></video>
+<canvas id="pic" aria-hidden="true"></canvas>
 <div id="dm" aria-hidden="true"><span id="dmruler"></span></div>
 <div id="bar" role="group" aria-label="播放控制">
   <div id="transport" role="group" aria-label="播放与换集">
@@ -455,10 +511,11 @@ const pipBtn = document.getElementById('pip');
 const rateBtn = document.getElementById('rate');
 const rateMenu = document.getElementById('rates');
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const touch = /[?&]touch=1/.test(location.search) || matchMedia('(pointer: coarse)').matches;
 let ep = '', last = 0, brightness = 1, hudTimer = 0, hideTimer = 0, seeking = false;
-let rate = 1;
+let rate = 1, boost = 0; // boost is the speed while a finger holds the picture
 let hold = false, dblInterval = 500, chromeOn = false;
-const hideAfter = 2000;
+const hideAfter = touch ? 3500 : 2000;
 function send(type, extra) {
   fetch('event?type=' + type + '&ep=' + encodeURIComponent(ep) + (extra || '')).catch(() => {});
 }
@@ -509,7 +566,7 @@ function hideControls() {
 function rateLabel(r) { return r.toFixed(2).replace(/0$/, '') + '\u00d7' }
 function applyRate() {
   v.defaultPlaybackRate = rate;
-  v.playbackRate = rate;
+  v.playbackRate = soft && sfStall ? 0 : boost || rate;
   rateBtn.textContent = rateLabel(rate);
   rateBtn.setAttribute('aria-label', '播放速度 ' + rateLabel(rate));
   for (const b of rateMenu.children) b.classList.toggle('on', +b.dataset.rate === rate);
@@ -528,6 +585,136 @@ function showHud(text) {
   clearTimeout(hudTimer);
   hudTimer = setTimeout(() => hud.classList.remove('show'), 900);
 }
+// Where the web view has no decoder for HEVC, the app decodes the picture:
+// v plays the episode's sound alone and keeps the clock, and pic shows the
+// pictures as they come due. The page asks for a few at a time and holds
+// less than a second of them. When none is there in time, the sound waits.
+const pic = document.getElementById('pic');
+const picCtx = pic.getContext('2d', {alpha: false});
+const softFirst = !v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') || /[?&]soft=1/.test(location.search);
+const sfHold = 24, sfReady = 6; // pictures to keep, and to have before the sound goes on
+let soft = softFirst, srcURL = '', startAt = 0;
+let sfId = Date.now(), sfFrom = 0, sfFrames = [], sfAsk = null, sfEnd = false, sfFails = 0;
+let sfStall = false, sfDrawn = false, sfAt = 0, sfWorked = false, sfTold = false;
+let sfRaf = 0, sfSeek = 0, sfSlow = 0, sfPlain = typeof VideoFrame === 'undefined';
+function load(src, start) {
+  srcURL = src; startAt = start;
+  sfReset();
+  document.body.classList.toggle('soft', soft);
+  v.src = soft ? src.replace('/v/', '/s/') : src;
+  applyRate(); // a new src can clear the element's rate
+  if (start > 0) v.addEventListener('loadedmetadata', () => { v.currentTime = start }, {once: true});
+  if (soft) sfStart(start);
+}
+function start() {
+  if (!hold) v.play().catch(e => {
+    // A source without a decoder fails here and in the error event, which
+    // decides what comes next.
+    if (e.name !== 'AbortError' && e.name !== 'NotSupportedError') send('error', '&msg=' + encodeURIComponent(e.message));
+  });
+}
+// goSoft plays on with the app's pictures, unless it does already.
+function goSoft() {
+  if (soft || !srcURL) return false;
+  soft = true;
+  load(srcURL, v.currentTime || startAt);
+  start();
+  return true;
+}
+function sfReset() {
+  if (sfAsk) sfAsk.abort();
+  clearTimeout(sfSeek); clearTimeout(sfSlow);
+  sfAsk = null; sfFrames = []; sfEnd = false; sfDrawn = false; sfStall = false; sfTold = false;
+}
+function sfStart(t) {
+  if (sfAsk) sfAsk.abort();
+  sfAsk = null; sfFrames = []; sfEnd = false; sfDrawn = false;
+  sfId++; sfFrom = sfAt = t;
+  sfWait(true);
+  sfFill(); sfRun();
+}
+function sfFill() {
+  if (!soft || sfAsk || sfEnd || sfFrames.length >= sfHold) return;
+  const id = sfId, ask = new AbortController();
+  sfAsk = ask;
+  fetch(srcURL.replace('/v/', '/f/') + '?id=' + id + '&t=' + sfFrom.toFixed(3), {signal: ask.signal}).then(r => {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.arrayBuffer().then(b => [b, r.headers.get('X-End') === '1']);
+  }).then(([buf, end]) => {
+    if (sfAsk !== ask) return;
+    sfAsk = null; sfFails = 0; sfEnd = end;
+    const d = new DataView(buf);
+    for (let p = 0; p + 20 <= buf.byteLength;) {
+      const w = d.getUint16(p + 8, true), h = d.getUint16(p + 10, true), n = w * h * 3 / 2;
+      sfFrames.push({t: d.getFloat64(p, true), w, h, hd: d.getUint16(p + 12, true) === 1,
+        full: d.getUint16(p + 14, true) === 1, data: new Uint8Array(buf, p + 20, n)});
+      p += 20 + n;
+    }
+    sfRun(); sfFill();
+  }).catch(e => {
+    if (sfAsk !== ask) return;
+    sfAsk = null;
+    if (++sfFails > 3) { fail(e.message); return }
+    sfSeek = setTimeout(() => sfStart(v.currentTime), 500 * sfFails);
+  });
+}
+function sfRun() { if (soft && !sfRaf) sfRaf = requestAnimationFrame(sfTick) }
+function sfTick() {
+  sfRaf = 0;
+  if (!soft || !srcURL) return;
+  // Before its metadata the video is at 0, wherever it is to start.
+  const t = (v.readyState > 0 && !v.seeking ? v.currentTime : sfFrom) * 1000;
+  let f = null;
+  while (sfFrames.length && sfFrames[0].t <= t + 8) f = sfFrames.shift();
+  if (!f && !sfDrawn) f = sfFrames.shift(); // the picture where a start or a seek lands
+  if (f) { sfPaint(f); sfAt = f.t / 1000; sfDrawn = sfWorked = true }
+  sfFill();
+  if (sfEnd || sfFrames.length >= sfReady) sfWait(false);
+  else if (!sfFrames.length && t / 1000 - sfAt > 0.15) {
+    // Far behind, as after the page was hidden: start again from here.
+    if (t / 1000 - sfAt > 3 && !sfStall) sfStart(t / 1000); else sfWait(true);
+  }
+  if (!v.paused || sfStall || !sfDrawn) sfRun();
+}
+// sfWait holds the sound for the pictures, or lets it go on.
+function sfWait(on) {
+  if (on === sfStall) return;
+  sfStall = on;
+  applyRate();
+  clearTimeout(sfSlow);
+  if (on) sfSlow = setTimeout(() => { if (!v.paused) { sfTold = true; send('waiting') } }, 400);
+  else if (sfTold) { sfTold = false; send('playing') }
+}
+function sfPaint(f) {
+  if (pic.width !== f.w || pic.height !== f.h) { pic.width = f.w; pic.height = f.h; dmLayout() }
+  if (!sfPlain) {
+    try {
+      const vf = new VideoFrame(f.data, {format: 'I420', codedWidth: f.w, codedHeight: f.h, timestamp: Math.round(f.t * 1000),
+        colorSpace: {matrix: f.hd ? 'bt709' : 'smpte170m', primaries: 'bt709', transfer: 'bt709', fullRange: f.full}});
+      picCtx.drawImage(vf, 0, 0);
+      vf.close();
+      return;
+    } catch (e) { sfPlain = true }
+  }
+  const {w, h, data} = f, img = picCtx.createImageData(w, h), out = img.data, cb = w * h, cr = cb + cb / 4;
+  const [rv, gu, gv, bu] = f.hd ? [1.5748, 0.1873, 0.4681, 1.8556] : [1.402, 0.3441, 0.7141, 1.772];
+  const ys = f.full ? 1 : 255 / 219, cs = f.full ? 1 : 255 / 224, y0 = f.full ? 0 : 16;
+  for (let y = 0, i = 0, o = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, i++, o += 4) {
+      const c = (y >> 1) * (w >> 1) + (x >> 1);
+      const l = (data[i] - y0) * ys, u = (data[cb + c] - 128) * cs, r = (data[cr + c] - 128) * cs;
+      out[o] = l + rv * r; out[o + 1] = l - gu * u - gv * r; out[o + 2] = l + bu * u; out[o + 3] = 255;
+    }
+  }
+  picCtx.putImageData(img, 0, 0);
+}
+// fail tells the app that the episode does not play. Sound that has no
+// decoder either, as AAC on a Linux without GStreamer's libav plugin, is
+// what the app can name.
+function fail(msg) {
+  if (soft && !sfWorked) soft = softFirst; // the next try may do without
+  send('error', '&msg=' + encodeURIComponent(msg) + (v.canPlayType('audio/mp4; codecs="mp4a.40.2"') ? '' : '&aac=0'));
+}
 // 弹幕 fly from the picture's right edge to its left, over its upper part,
 // in lanes where no line catches up with the one ahead. Their clock is
 // the video's: they pause, speed up and jump with it.
@@ -542,7 +729,8 @@ let dmBox = null, dmScale = 1;
 function dmLayout() {
   const W = window.innerWidth, H = window.innerHeight;
   if (!W || !H) return;
-  const ar = v.videoWidth > 0 && v.videoHeight > 0 ? v.videoWidth / v.videoHeight : 9 / 16;
+  const pw = soft ? sfDrawn && pic.width : v.videoWidth, ph = soft ? pic.height : v.videoHeight;
+  const ar = pw > 0 && ph > 0 ? pw / ph : 9 / 16;
   let w = W, h = H;
   if (W / H > ar) w = Math.round(H * ar); else h = Math.round(W / ar);
   const left = Math.round((W - w) / 2), top = Math.round((H - h) / 2);
@@ -636,15 +824,13 @@ function dmPlay() {
   dmRun();
 }
 window.kx = {
-  play(src, id, start) {
+  play(src, id, at) {
     ep = id; last = 0; seeking = false;
     dmReset();
-    v.src = src;
-    applyRate(); // a new src can clear the element's rate
-    if (start > 0) v.addEventListener('loadedmetadata', () => { v.currentTime = start }, {once: true});
-    if (!hold) v.play().catch(e => { if (e.name !== 'AbortError') send('error', '&msg=' + encodeURIComponent(e.message)) });
+    load(src, at);
+    start();
   },
-  stop() { v.pause(); v.removeAttribute('src'); v.load(); dmReset() },
+  stop() { srcURL = ''; sfReset(); v.pause(); v.removeAttribute('src'); v.load(); dmReset() },
   // danmaku takes lines of episode id, each [ms, text]; they may come in
   // any order and while the episode plays.
   danmaku(id, lines) {
@@ -707,7 +893,7 @@ window.addEventListener('wheel', e => {
     showHud('音量 ' + Math.round(v.volume * 100) + '%');
   } else {
     brightness = clamp(brightness - dy / 1000, 0.25, 1.6);
-    v.style.filter = 'brightness(' + brightness.toFixed(2) + ')';
+    v.style.filter = pic.style.filter = 'brightness(' + brightness.toFixed(2) + ')';
     showHud('亮度 ' + Math.round(brightness * 100) + '%');
   }
 }, {passive: false});
@@ -745,6 +931,12 @@ vol.addEventListener('pointerup', () => vol.blur());
 let clickTimer = 0;
 v.addEventListener('click', e => {
   clearTimeout(clickTimer);
+  if (touch) {
+    // A tap brings the controls out; with them out, it plays or pauses.
+    if (Date.now() - gestureAt < 400) return;
+    if (chromeOn) kx.toggle(); else showControls();
+    return;
+  }
   if (e.detail > 1) return;
   // A little past the system interval, so the dblclick still wins at the
   // boundary.
@@ -752,8 +944,47 @@ v.addEventListener('click', e => {
 });
 v.addEventListener('dblclick', () => {
   clearTimeout(clickTimer);
-  send('theater');
+  if (!touch) send('theater');
 });
+// Fingers on the picture: up goes to the next episode, down to the one
+// before, and holding still plays at double speed until it lifts.
+let gestureAt = 0, finger = null, holdTimer = 0;
+function endBoost() {
+  clearTimeout(holdTimer);
+  if (!boost) return;
+  boost = 0; gestureAt = Date.now();
+  applyRate();
+  hud.classList.remove('show');
+}
+if (touch) {
+  document.body.classList.add('touch');
+  const row = document.getElementById('transport');
+  row.prepend(document.getElementById('ratebox'));
+  row.append(document.getElementById('dmbtn'));
+  document.getElementById('track').append(pipBtn);
+  v.addEventListener('touchstart', e => {
+    endBoost();
+    finger = e.touches.length === 1 ? {x: e.touches[0].clientX, y: e.touches[0].clientY} : null;
+    if (finger && !v.paused) holdTimer = setTimeout(() => {
+      boost = 2; applyRate(); showHud('2\u00d7 速度'); clearTimeout(hudTimer);
+    }, 450);
+  }, {passive: true});
+  v.addEventListener('touchmove', e => {
+    if (finger && Math.hypot(e.touches[0].clientX - finger.x, e.touches[0].clientY - finger.y) > 12) clearTimeout(holdTimer);
+  }, {passive: true});
+  v.addEventListener('touchend', e => {
+    const was = finger, up = e.changedTouches[0], boosted = boost > 0;
+    finger = null;
+    endBoost();
+    if (!was || boosted) return;
+    const dx = up.clientX - was.x, dy = up.clientY - was.y;
+    if (Math.abs(dy) < 70 || Math.abs(dy) < Math.abs(dx) * 1.5) return;
+    gestureAt = Date.now();
+    send(dy < 0 ? 'next' : 'prev');
+    showHud(dy < 0 ? '下一集' : '上一集');
+  });
+  v.addEventListener('touchcancel', () => { finger = null; endBoost() });
+}
 seek.addEventListener('input', () => {
   seeking = true;
   if (isFinite(v.duration)) v.currentTime = seek.value / 1000 * v.duration;
@@ -773,6 +1004,7 @@ v.addEventListener('volumechange', syncVolume);
 v.addEventListener('play', () => { syncPlay(); showControls() });
 v.addEventListener('pause', () => { syncPlay(); showControls() });
 window.addEventListener('mousemove', e => {
+  if (touch) return; // a tap sends one too
   if (e.target && e.target.closest && e.target.closest('#bar')) {
     clearTimeout(hideTimer);
     setChrome(true);
@@ -780,7 +1012,8 @@ window.addEventListener('mousemove', e => {
   }
   showControls();
 });
-bar.addEventListener('mouseenter', () => { clearTimeout(hideTimer); setChrome(true) });
+if (touch) bar.addEventListener('pointerdown', showControls);
+else bar.addEventListener('mouseenter', () => { clearTimeout(hideTimer); setChrome(true) });
 bar.addEventListener('mouseleave', () => { clearTimeout(hideTimer); if (!v.paused) hideTimer = setTimeout(hideControls, hideAfter) });
 rateBtn.addEventListener('click', () => {
   rateMenu.hidden = !rateMenu.hidden;
@@ -795,7 +1028,18 @@ document.addEventListener('pointerdown', e => {
   if (e.target.closest('#rates') || e.target.closest('#rate')) return;
   rateMenu.hidden = true;
 });
-v.addEventListener('loadedmetadata', dmLayout);
+v.addEventListener('loadedmetadata', () => {
+  // A file whose sound plays and whose picture has no decoder has no width.
+  if (!soft && v.videoWidth === 0 && goSoft()) return;
+  dmLayout();
+});
+v.addEventListener('play', sfRun);
+v.addEventListener('seeking', () => {
+  // The start's own seek lands where the pictures start already.
+  if (!soft || Math.abs(v.currentTime - sfFrom) < 0.01 && sfAt - sfFrom < 0.1) return;
+  clearTimeout(sfSeek);
+  sfSeek = setTimeout(() => sfStart(v.currentTime), 120); // once a drag rests
+});
 window.addEventListener('resize', dmLayout);
 v.addEventListener('playing', dmPlay);
 v.addEventListener('pause', dmPause);
@@ -821,12 +1065,9 @@ dmBtn.addEventListener('click', () => {
   send('danmaku', '&on=' + (on ? 1 : 0));
 });
 v.addEventListener('ended', () => send('ended'));
-v.addEventListener('playing', () => send('playing'));
+v.addEventListener('playing', () => { if (soft && sfStall) sfTold = true; else send('playing') });
 v.addEventListener('waiting', () => send('waiting'));
-// A web view without an HEVC decoder, as WebView2 on a Windows without the
-// HEVC Video Extensions, says so, which names the likely cause.
-v.addEventListener('error', () => send('error', '&msg=' + (v.error ? v.error.code : '') +
-  (v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') ? '' : '&hevc=0')));
+v.addEventListener('error', () => { if (!goSoft()) fail(v.error ? String(v.error.code) : '') });
 v.addEventListener('timeupdate', () => {
   const now = Date.now();
   if (now - last < 3000) return;
