@@ -55,7 +55,7 @@ flowchart LR
 | `e2e.go` | 只在 `-tags e2e` 时编译，打开 MyGo 的自动化接口 |
 | `selftest_e2e.go` | 只在 `-tags e2e` 时编译，应用自己走一遍从推荐到播放的流程，见[测试](#测试) |
 | `scripts/release.sh` | 打包各系统的安装包，签名、公证、附票据，见 [releasing.md](releasing.md) |
-| `scripts/selftest.sh`、`scripts/selftest.ps1` | 在 Linux、Windows 上跑自检，CI 用的就是它们 |
+| `scripts/selftest.sh`、`selftest.ps1`、`selftest-ios.sh` | 在 Linux、Windows、iPhone 模拟器上跑自检，CI 用的就是它们 |
 
 ## 线程模型
 
@@ -181,7 +181,7 @@ go tool mygo vet .       # MyGo 的检查：元素的生命周期、goroutine �
 - **视图测试**用 `ui.NewTester` 在内存里渲染整个窗口，可以点击、右键、选菜单、推进时间，再检查显示的文字。`main_test.go` 的 `testApp` 造了一个带假数据的 `app`，不联网。新功能至少写一个这样的测试，参考 `favorites_test.go`。
 - **`internal/cenc`** 有独立的单元测试。
 - **端到端**：`go build -tags e2e` 构建的应用在设置了 `MYGO_AUTOMATION=<socket 路径>` 时监听一个 Unix socket，可以从外部读界面树、点击、截图，协议见 MyGo 的 `docs/plugins/automation.md`。README 里的截图就是这样拍的，见 [CONTRIBUTING.md](../CONTRIBUTING.md#更新截图)。正式构建不包含这个接口。
-- **自检**：e2e 构建设置了 `KX_SELFTEST=<目录>` 时，应用用自带的剧集和视频自己走一遍：推荐、剧集、播放、拖动、下一集、退出。每一步检查时钟走没走、画面变没变、掉了多少帧，把报告和截图写进那个目录，全部通过就以 0 退出。它不联网，也不碰真正的观看记录，所以 CI 能在 Windows 和 Linux 上真正把应用跑起来。自己跑：
+- **自检**：e2e 构建设置了 `KX_SELFTEST=<目录>` 时，应用用自带的剧集和视频自己走一遍：推荐、剧集、播放、拖动、下一集、退出。每一步检查时钟走没走、画面变没变、掉了多少帧，把报告和截图写进那个目录，全部通过就以 0 退出。它不联网，也不碰真正的观看记录，所以 CI 能在 Windows、Linux 和 iPhone 模拟器上真正把应用跑起来。自己跑：
 
   ```sh
   go build -tags e2e -o /tmp/kxg . && KX_SELFTEST=/tmp/kxg-report /tmp/kxg

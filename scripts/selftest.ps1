@@ -7,7 +7,8 @@ Set-Location (Join-Path $PSScriptRoot "..")
 $out = Join-Path (Get-Location) "selftest"
 Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $out | Out-Null
-go build -tags e2e -o "$out\kaixinguo.exe" .
+# windowsgui, as mygo build has it: a console would cover the window.
+go build -tags e2e -ldflags "-H windowsgui" -o "$out\kaixinguo.exe" .
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing

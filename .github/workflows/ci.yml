@@ -157,5 +157,14 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: 构建
-        run: go tool mygo build -platform ios/simulator
+      - name: 自检
+        run: ./scripts/selftest-ios.sh
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios
+          path: |
+            selftest/**/*.png
+            selftest/**/*.json
+            selftest/**/*.log

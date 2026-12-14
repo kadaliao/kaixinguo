@@ -33,7 +33,7 @@ go test ./...
 go test -race ./...     # 改了跨 goroutine 的状态时
 ```
 
-CI 在每个 PR 上跑同样的检查，还会在 Windows 和 Linux 上用自带的视频把应用真正跑一遍（[自检](docs/architecture.md#测试)），截图和报告可以在构件里下载。改了播放页的话，在自己的机器上也跑一次自检，`KX_SOFT=1` 再跑一次软件解码。改了界面的话，再用 `go tool mygo dev` 实际点一遍，浅色和深色外观都看看。
+CI 在每个 PR 上跑同样的检查，还会在 Windows、Linux 和 iPhone 模拟器上用自带的视频把应用真正跑一遍（[自检](docs/architecture.md#测试)），截图和报告可以在构件里下载。改了播放页的话，在自己的机器上也跑一次自检，`KX_SOFT=1` 再跑一次软件解码。改了界面的话，再用 `go tool mygo dev` 实际点一遍，浅色和深色外观都看看。
 
 ## 代码约定
 
