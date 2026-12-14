@@ -85,6 +85,10 @@
 
 7. **验收**：从 Releases 页面下载 `.dmg`，在另一台 Mac（或删掉本地的应用后）打开，确认双击就能运行，没有「无法验证开发者」的提示。再打开一个旧版本，点「开心果 › 检查更新…」，确认能看到新版本、装完重启后版本号对了。Windows 和 Linux 用 README 里的一行命令各装一次。
 
+## 手机
+
+手机上只发原生版：[kaixinguo-ios](https://github.com/kadaliao/kaixinguo-ios) 和 [kaixinguo-android](https://github.com/kadaliao/kaixinguo-android)，各自有发版流程。不要用 `mygo publish -platform ios` 把这里的 iOS 包传到 App Store Connect：它和原生版是同一个 Bundle ID，传上去会自动发给内部测试组，装上就盖掉原生版。
+
 ## 版本号
 
 遵循[语义化版本](https://semver.org/lang/zh-CN/)。1.0 之前：
