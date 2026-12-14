@@ -138,6 +138,15 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Maven Central 会对 runner 限流（429），依赖下过一次就留着。
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('go.sum', 'internal/loopback/kotlin/build.gradle.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       # 没有配置 keystore，用的是调试签名，只供试装。
       - name: 构建
         run: go tool mygo build -platform android/arm64
