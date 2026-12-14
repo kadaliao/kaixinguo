@@ -27,6 +27,8 @@ flowchart LR
 
 开心果是一个 Go 程序，界面用 [MyGo](https://github.com/egoist/mygo) 的原生 UI（`ui` 包）绘制，数据全部来自 [openhongguo](https://github.com/beilunyang/openhongguo) SDK。只有播放视频用到 WebView，而且直到第一次播放才创建。
 
+同一份代码跑在 macOS、Windows、Linux、iOS 和 Android 上。前三个是正式发布的；手机上日常用的是原生版（[kaixinguo-ios](https://github.com/kadaliao/kaixinguo-ios)、[kaixinguo-android](https://github.com/kadaliao/kaixinguo-android)），这里的手机界面不单独发布。
+
 ## 代码地图
 
 | 文件 | 负责什么 |
@@ -34,21 +36,26 @@ flowchart LR
 | `main.go` | `app` 结构体（窗口显示的全部状态）、启动、建窗口 |
 | `view.go` | 侧栏、路由表、网格页（推荐、排行榜、新剧上线、搜索、热搜、收藏）、卡片 |
 | `view_series.go` | 剧集详情：海报、播放和收藏按钮、选季、选集 |
+| `view_phone.go` | 手机上的界面：底部标签栏、「我的」页、剧集页和播放页的竖屏布局 |
 | `view_player.go` | 播放页：WebView、加载和出错的遮罩、右侧选集面板、播放快捷键 |
 | `data.go` | `feed` 分页加载、各页的 fetcher、季的编号和排序、首页缓存 |
 | `play.go` | 播放流程：解析播放地址、预取下一集、选流、和播放页通信、记录进度 |
 | `danmaku.go` | 弹幕：跟着播放进度分段读取、清理和合并重复、交给播放页，以及开关 |
 | `proxy.go` | 本地 HTTP 服务：播放页 HTML、边下边解密的视频流、播放事件 |
+| `soft.go` | 软件解码：网页组件解不了 HEVC 时，由 Go 解码画面 |
 | `covers.go` | 封面：下载、缩小、磁盘缓存、内存回收 |
 | `store.go` | 把一个列表存成 JSON 文件：后台写入、原子替换、退出前刷盘 |
 | `history.go` | 观看记录 |
 | `favorites.go` | 收藏 |
 | `update.go` | 自动更新：MyGo 的更新窗口、「检查更新…」菜单、侧栏的新版本提示 |
 | `icons.go` | 侧栏和按钮用的 SVG 图标 |
-| `internal/cenc` | 把 CENC 加密的 MP4 按字节区间还原成明文 |
-| `internal/imageio` | 解码 HEIC 等格式：macOS 上通过 purego 调 ImageIO，Windows 上通过 syscall 调 WIC |
+| `internal/cenc` | 把 CENC 加密的 MP4 按字节区间还原成明文；列出 HEVC 轨道里的每一帧，供软件解码 |
+| `internal/imageio` | 解码 HEIC 等格式：苹果系统上通过 purego 调 ImageIO，其他系统用纯 Go 的解码器 |
+| `internal/loopback` | 只有一份 Android 清单的原生模块，允许网页组件用 HTTP 访问 `127.0.0.1` |
 | `e2e.go` | 只在 `-tags e2e` 时编译，打开 MyGo 的自动化接口 |
-| `scripts/release.sh` | 签名、公证、附票据，见 [releasing.md](releasing.md) |
+| `selftest_e2e.go` | 只在 `-tags e2e` 时编译，应用自己走一遍从推荐到播放的流程，见[测试](#测试) |
+| `scripts/release.sh` | 打包各系统的安装包，签名、公证、附票据，见 [releasing.md](releasing.md) |
+| `scripts/selftest.sh`、`scripts/selftest.ps1` | 在 Linux、Windows 上跑自检，CI 用的就是它们 |
 
 ## 线程模型
 
@@ -85,7 +92,27 @@ flowchart LR
 
 代理只监听 `127.0.0.1`，校验 `Host` 头，路径带随机前缀，别的进程猜不到地址。
 
-播放页在 Windows 上同样跑在系统 WebView（WebView2）里，代理和页面都不用改。WebView 在第一次播放时由 `ensureWebView` 通过 `app.newWebView` 创建，测试里没有窗口，就换成假的；系统没有 WebView2 运行时（`mygo.WebViewAvailable`）或创建失败时，这一集直接显示失败和原因，点「重试」再创建一次。
+播放页在哪个系统上都跑在系统的 WebView 里：macOS 和 iOS 是 WKWebView，Windows 是 WebView2，Linux 是 WebKitGTK，Android 是系统的 WebView。WebView 在第一次播放时由 `ensureWebView` 通过 `app.newWebView` 创建，测试里没有窗口，就换成假的；系统没有 WebView2 运行时（`mygo.WebViewAvailable`）或创建失败时，这一集直接显示失败和原因，点「重试」再创建一次。
+
+### 软件解码
+
+红果的视频全是 HEVC，而不是每个 WebView 都能解：WebView2 要装「HEVC 视频扩展」，WebKitGTK 要有 GStreamer 的解码插件，旧的 Android WebView 干脆不支持。播放页用 `canPlayType` 问一次，播放中报解码错误也算，解不了就改用软件解码（`proxy.go` 里的 `soft`，Go 这边是 `soft.go`）：
+
+- `<video>` 照常播放，但地址从 `/v/` 换成 `/s/`。两者是同一个文件，只是 `/s/` 把视频轨藏起来，所以只出声音。时钟、音量、倍速、拖动仍由 `<video>` 负责，其他代码不用区分。
+- 画面从 `/f/` 取：Go 从离播放位置最近的关键帧开始解码（[h265](https://github.com/gen2brain/h265)，纯 Go），播放页每次要几帧，按 `<video>` 的时钟画到画布上。页面不来取，解码就停在原地，不会越积越多。
+- 选流时最高只选 720p（`softHeight`），给两倍速留出余量。
+- 声音是 AAC，仍然要系统来解。Linux 上缺解码插件时，播放页会说明该装什么。
+
+设置环境变量 `KX_SOFT=1` 可以强制用软件解码，方便在能解 HEVC 的机器上调试。
+
+## 手机
+
+窗口宽度小于 600 或高度小于 480 时用手机布局（`phoneSized`），iPad 用和桌面一样的侧栏布局。另有一个 `touch`，表示系统是 iOS 或 Android：卡片不显示悬停效果，按钮更大，不提键盘快捷键，播放页换成手势操作（`?touch=1`）。
+
+- 系统的返回手势和返回键由路由处理：先退出播放，再回上一页，最后回到第一个标签。
+- 手机上的窗口一直是全屏，所以「影院」只是应用自己的状态，不去改窗口。
+- Android 默认禁止明文 HTTP，`internal/loopback` 的清单只对 `127.0.0.1` 放行；iOS 靠 `mygo.json` 里的 `NSAllowsLocalNetworking`。
+- 系统不允许应用替换自己，所以手机上不检查更新。
 
 ## 弹幕
 
@@ -101,7 +128,7 @@ flowchart LR
 
 封面 CDN 只给 HEIC，Go 标准库解不了。`internal/imageio` 通过 [purego](https://github.com/ebitengine/purego) 直接调用 macOS 的 ImageIO（不用 cgo），解码并缩小到 400 像素宽（网格里海报的两倍，适配 Retina），再以 JPEG 存到 `Caches/开心果/covers/`。
 
-Windows 上走同一条路，只是解码换成 Windows 图像组件（WIC）：通过 `syscall` 调 COM 接口，在多线程套间里解码、用 Fant 插值缩小，再把 BGRA 换成 RGBA。WIC 读 HEIC 要靠系统的「HEIF 图像扩展」，它又要靠「HEVC 视频扩展」解码画面；缺了扩展就解不了，封面保持占位。
+其他系统上走同一条路，只是解码换成纯 Go 的 [h265](https://github.com/gen2brain/h265)，不依赖系统装没装 HEIF、HEVC 扩展。
 
 - 缓存的键是去掉查询参数的 URL，因为签名参数每次都变。
 - 一分钟没出现在任何一帧里的封面会从内存释放，下次从磁盘的 JPEG 重新解码，只要几毫秒。
@@ -111,14 +138,17 @@ Windows 上走同一条路，只是解码换成 Windows 图像组件（WIC）：
 
 自动更新用的是 MyGo 自带的更新器（`mygo.Updater`）和它的原生 UI 更新窗口（`plugins/updater/native`），开心果只做了接线：
 
-- `mygo.json` 的 `updates` 写着公钥和 GitHub 仓库。`mygo build` 拿到私钥时，除了 `.app` 和 `.dmg`，还会生成签名过的更新包 `kai-xin-guo-<版本>-darwin-universal.tar.gz`、相对前几个版本的增量包（`.delta`）和清单 `update-darwin-universal.json`，更新说明取自 `CHANGELOG.md` 里这个版本的一节。
+- `mygo.json` 的 `updates` 写着公钥和 GitHub 仓库。`mygo build` 拿到私钥时，除了安装包，还会为每个平台生成签名过的更新包（如 `kai-xin-guo-<版本>-darwin-universal.tar.gz`）、相对前几个版本的增量包（`.delta`）和清单（如 `update-darwin-universal.json`），更新说明取自 `CHANGELOG.md` 里这个版本的一节。
 - 应用启动 10 秒后、之后每天一次，读 GitHub 最新 Release 里的清单，版本更新就弹出更新窗口：安装、稍后提醒、跳过这个版本。下载的包用编进应用的公钥校验，签名不对就不装。
 - 窗口固定用简体中文，和应用一致。用户选了「稍后提醒」后，侧栏底部仍显示「新版本 x.y.z」，点一下再次打开窗口（`updater.OnChange` 把版本号交给 `app.newVersion`）。
 - `mygo dev` 的开发版、没有私钥打出来的包都不会检查更新。
+- 应用要能写自己所在的目录才能更新。Linux 上用 deb、rpm 装在 `/opt` 里的不能，手动检查时会说明去哪里下载（`updateUnavailable`）。
 
 私钥的保管和发版步骤见 [releasing.md](releasing.md)。
 
 ## 本地数据
+
+下面是 macOS 上的位置。`Application Support/开心果` 在 Windows 上是 `%AppData%\开心果`，Linux 上是 `~/.config/开心果`；`Caches/开心果` 分别是 `%LocalAppData%\开心果` 和 `~/.cache/开心果`。手机上都在应用自己的沙盒里。
 
 | 文件 | 内容 | 写入方 |
 | --- | --- | --- |
@@ -151,9 +181,16 @@ go tool mygo vet .       # MyGo 的检查：元素的生命周期、goroutine �
 - **视图测试**用 `ui.NewTester` 在内存里渲染整个窗口，可以点击、右键、选菜单、推进时间，再检查显示的文字。`main_test.go` 的 `testApp` 造了一个带假数据的 `app`，不联网。新功能至少写一个这样的测试，参考 `favorites_test.go`。
 - **`internal/cenc`** 有独立的单元测试。
 - **端到端**：`go build -tags e2e` 构建的应用在设置了 `MYGO_AUTOMATION=<socket 路径>` 时监听一个 Unix socket，可以从外部读界面树、点击、截图，协议见 MyGo 的 `docs/plugins/automation.md`。README 里的截图就是这样拍的，见 [CONTRIBUTING.md](../CONTRIBUTING.md#更新截图)。正式构建不包含这个接口。
+- **自检**：e2e 构建设置了 `KX_SELFTEST=<目录>` 时，应用用自带的剧集和视频自己走一遍：推荐、剧集、播放、拖动、下一集、退出。每一步检查时钟走没走、画面变没变、掉了多少帧，把报告和截图写进那个目录，全部通过就以 0 退出。它不联网，也不碰真正的观看记录，所以 CI 能在 Windows 和 Linux 上真正把应用跑起来。自己跑：
+
+  ```sh
+  go build -tags e2e -o /tmp/kxg . && KX_SELFTEST=/tmp/kxg-report /tmp/kxg
+  ```
 
 ## 已知限制
 
 - 不支持分段（DASH/HLS）和音视频分离的流。
 - 需要登录才能看的集数不能播放，应用不提供登录。
-- 正式支持的只有 macOS。Windows 版是试验：没有安装包、签名和自动更新；封面要有 HEIF 图像扩展，播放要有 WebView2 运行时，而且 WebView2 要能解 HEVC，这取决于有没有装 HEVC 视频扩展和显卡能不能硬解，哪些机器能播还要在真机上确认。缺 WebView2 时播放页提示「无法创建播放器」；播放出错时，如果页面的 `canPlayType` 说解不了 HEVC，就提示去装扩展。
+- 软件解码费电，慢的机器上可能掉帧。
+- Windows 安装包没有代码签名，SmartScreen 会提醒。
+- 手机版没有投屏、画中画、锁屏控制和预下载，这些在原生版里。`mygo.json` 没有单独的 iOS 标识，`mygo build -platform ios` 的包会和原生版撞上，真机上只用 `mygo dev`（标识带 `.dev`）。

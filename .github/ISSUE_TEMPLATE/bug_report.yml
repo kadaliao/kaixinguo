@@ -33,10 +33,10 @@ body:
     validations:
       required: true
   - type: input
-    id: macos
+    id: system
     attributes:
-      label: macOS 版本和芯片
-      placeholder: "macOS 26.1，Apple M3"
+      label: 操作系统的版本和芯片
+      placeholder: "macOS 26.1，Apple M3 / Windows 11 24H2，x64 / Ubuntu 24.04，x64"
     validations:
       required: true
   - type: textarea
@@ -44,5 +44,5 @@ body:
     attributes:
       label: 调试日志
       description: |
-        在终端运行 `KX_DEBUG=1 /Applications/开心果.app/Contents/MacOS/开心果`，复现问题后把输出贴在这里。
+        在终端运行 `KX_DEBUG=1 /Applications/开心果.app/Contents/MacOS/开心果`（Linux 上是 `KX_DEBUG=1 kaixinguo`），复现问题后把输出贴在这里。Windows 上暂时不用填。
       render: text
