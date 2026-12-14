@@ -210,7 +210,9 @@ func main() {
 		a.favs.store.flush()
 		a.blocked.store.flush()
 	})
-	useUpdater(a)
+	if !a.touch {
+		useUpdater(a)
+	}
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "开心果",
@@ -232,7 +234,9 @@ func main() {
 		a.fullscreen = a.win.IsFullScreen() && !a.touch
 		a.newWebView = a.makeWebView
 		close(a.ready)
-		a.watchUpdates()
+		if !a.touch {
+			a.watchUpdates()
+		}
 		// The theater follows the window: entering full screen with the
 		// green button does what the theater button does.
 		a.win.OnEnterFullScreen(func() {

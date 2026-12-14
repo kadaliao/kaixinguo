@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -136,8 +137,13 @@ func TestSignerSettingsFile(t *testing.T) {
 	if err := saveSignerSettings(dir, s); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Stat(filepath.Join(dir, "signer.json")); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("file %v, %v; want mode 0600", fi.Mode(), err)
+	// Windows has no such modes: there the user's folder keeps others out.
+	fi, err := os.Stat(filepath.Join(dir, "signer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode %v; want 0600", fi.Mode())
 	}
 	if got := loadSignerSettings(dir); got != s {
 		t.Fatalf("read %+v", got)
