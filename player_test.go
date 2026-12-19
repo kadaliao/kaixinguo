@@ -154,6 +154,26 @@ func TestPlayerSourceWhileNextSeasonLoads(t *testing.T) {
 	}
 }
 
+func TestPlayerPrefetchesNextSeasonEpisode(t *testing.T) {
+	a := testApp(t)
+	sp := a.series["1"]
+	sp.episodes = sp.episodes[:1]
+	sp.seasons = []model.Season{{SeriesID: "1", EpisodeCount: 1}, {SeriesID: "2", EpisodeCount: 1}}
+	a.series["2"] = &seriesPage{
+		id:       "2",
+		series:   &model.Series{SeriesSummary: model.SeriesSummary{ID: "2", EpisodeCount: 1}, Platform: model.PlatformOuter},
+		episodes: []model.Episode{{ID: "s2e1", SeriesID: "2", Number: 1, Playable: true}},
+	}
+	f := &future{done: make(chan struct{}), pb: &model.Playback{}}
+	close(f.done)
+	a.futures["s2e1"] = f
+	a.cur = &playback{seriesID: "1", number: 1, gen: 1}
+	a.onPlayerEvent(url.Values{"type": {"playing"}, "ep": {"e1"}})
+	if a.futures["s2e1"] != f {
+		t.Fatal("playing the last episode did not pre-resolve the next season")
+	}
+}
+
 // The page's double click asks for the theater; the window follows.
 func TestPlayerDoubleClickTheater(t *testing.T) {
 	a := testApp(t)

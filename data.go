@@ -371,6 +371,9 @@ func (a *app) loadSeries(sp *seriesPage) {
 					a.loadSeasons(sp)
 				}
 				a.fillPending(sp)
+				if a.cur != nil && a.cur.state == playPlaying {
+					a.prepareFollowing()
+				}
 			}
 		})
 	}()
@@ -398,6 +401,9 @@ func (a *app) loadSeasons(sp *seriesPage) {
 				a.seriesEntry(se.SeriesID).seasons = seasons
 			}
 			sp.seasons = seasons
+			if a.cur != nil && a.cur.state == playPlaying {
+				a.prepareFollowing()
+			}
 		})
 	}()
 }

@@ -97,6 +97,8 @@ func (a *app) view(c *ui.Context) {
 	path := a.router.Path()
 	onPlayer := strings.HasPrefix(path, "/play/")
 	if a.onPlayer && !onPlayer {
+		a.cancelPreload(false)
+		a.discardPlaybackPreload(a.cur)
 		a.evalJS("kx.pause()") // left the player
 		a.panelOpen = false
 		a.panelSuppressed = false

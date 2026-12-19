@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -34,11 +35,15 @@ type proxy struct {
 }
 
 // stream is one episode's file on the CDN.
+const preloadBytes = 2 << 20
+
 type stream struct {
 	urls []string
 	key  []byte // nil for a clear file
 
 	soft *stream // the same episode at the size the app decodes itself; nil for this one
+
+	cache []byte // the prefix fetched for the optional next-episode preload
 
 	mu     sync.Mutex
 	ready  bool
@@ -101,6 +106,100 @@ func (p *proxy) add(urls, soft []string, key []byte) string {
 		p.order = p.order[1:]
 	}
 	return p.base + "/v/" + token + ".mp4"
+}
+
+func (p *proxy) tokenForURL(src string) (string, bool) {
+	prefix := p.base + "/"
+	if !strings.HasPrefix(src, prefix) || !strings.HasSuffix(src, ".mp4") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(src, prefix)
+	if len(rest) < 3 || (rest[0] != 'v' && rest[0] != 's') || rest[1] != '/' {
+		return "", false
+	}
+	return strings.TrimSuffix(rest[2:], ".mp4"), true
+}
+
+func (p *proxy) streamForURL(src string) (*stream, bool) {
+	token, ok := p.tokenForURL(src)
+	if !ok {
+		return nil, false
+	}
+	p.mu.Lock()
+	s := p.streams[token]
+	p.mu.Unlock()
+	return s, s != nil
+}
+
+func (p *proxy) sameSource(a, b string) bool {
+	at, aok := p.tokenForURL(a)
+	bt, bok := p.tokenForURL(b)
+	return aok && bok && at == bt
+}
+
+// discard removes a stream and its optional preload cache. In-flight requests
+// keep their stream value, but no later player request can find it again.
+func (p *proxy) discard(src string) {
+	token, ok := p.tokenForURL(src)
+	if !ok {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.streams[token]; !ok {
+		return
+	}
+	delete(p.streams, token)
+	for i, t := range p.order {
+		if t == token {
+			p.order = append(p.order[:i], p.order[i+1:]...)
+			break
+		}
+	}
+}
+
+// preload fetches the beginning of a stream without making it part of the
+// current playback. The returned channel reports the background fetch.
+func (p *proxy) preload(ctx context.Context, src string) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		s, ok := p.streamForURL(src)
+		if !ok {
+			done <- errors.New("unknown stream")
+			return
+		}
+		soft := strings.Contains(src, p.base+"/s/")
+		if soft {
+			s = s.forSoft()
+			if err := p.prepareSoft(ctx, s); err != nil {
+				done <- err
+				return
+			}
+		} else if err := p.prepare(ctx, s); err != nil {
+			done <- err
+			return
+		}
+		n := min(preloadBytes, s.size)
+		body, err := p.open(ctx, s, 0, n-1)
+		if err != nil {
+			done <- err
+			return
+		}
+		data, readErr := io.ReadAll(io.LimitReader(body, n))
+		body.Close()
+		if len(data) > 0 && ctx.Err() == nil {
+			s.mu.Lock()
+			if len(data) > len(s.cache) {
+				s.cache = append(s.cache[:0], data...)
+			}
+			s.mu.Unlock()
+		}
+		if readErr == nil && len(data) < int(n) {
+			readErr = io.ErrUnexpectedEOF
+		}
+		done <- readErr
+	}()
+	return done
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -278,18 +377,52 @@ func (p *proxy) fetch(ctx context.Context, u string, a, b int64) ([]byte, int64,
 	return data, total, nil
 }
 
-// open streams bytes a to b of the stream, from the URL that answered,
-// else the other.
+// open streams bytes a to b of the stream, using the cached prefix first and
+// then the URL that answered, else the other.
 func (p *proxy) open(ctx context.Context, s *stream, a, b int64) (io.ReadCloser, error) {
-	order := []int{s.good}
-	for i := range s.urls {
-		if i != s.good {
+	var cached []byte
+	s.mu.Lock()
+	if a < int64(len(s.cache)) {
+		end := min(b+1, int64(len(s.cache)))
+		cached = append([]byte(nil), s.cache[a:end]...)
+		a = end
+	}
+	s.mu.Unlock()
+	if a > b {
+		return io.NopCloser(bytes.NewReader(cached)), nil
+	}
+	body, err := p.openRemote(ctx, s, a, b)
+	if err != nil {
+		return nil, err
+	}
+	if len(cached) == 0 {
+		return body, nil
+	}
+	return &joinedBody{Reader: io.MultiReader(bytes.NewReader(cached), body), closer: body}, nil
+}
+
+// joinedBody closes the CDN response after its cached prefix has been read.
+type joinedBody struct {
+	io.Reader
+	closer io.Closer
+}
+
+func (b *joinedBody) Close() error { return b.closer.Close() }
+
+func (p *proxy) openRemote(ctx context.Context, s *stream, a, b int64) (io.ReadCloser, error) {
+	s.mu.Lock()
+	good := s.good
+	urls := append([]string(nil), s.urls...)
+	s.mu.Unlock()
+	order := []int{good}
+	for i := range urls {
+		if i != good {
 			order = append(order, i)
 		}
 	}
 	var lastErr error
 	for _, i := range order {
-		resp, err := p.get(ctx, s.urls[i], a, b)
+		resp, err := p.get(ctx, urls[i], a, b)
 		if err != nil {
 			lastErr = err
 			continue
@@ -683,7 +816,7 @@ function sfWait(on) {
   applyRate();
   clearTimeout(sfSlow);
   if (on) sfSlow = setTimeout(() => { if (!v.paused) { sfTold = true; send('waiting') } }, 400);
-  else if (sfTold) { sfTold = false; send('playing') }
+  else if (sfTold) { sfTold = false; send('playing', '&soft=1') }
 }
 function sfPaint(f) {
   if (pic.width !== f.w || pic.height !== f.h) { pic.width = f.w; pic.height = f.h; dmLayout() }
@@ -1065,7 +1198,7 @@ dmBtn.addEventListener('click', () => {
   send('danmaku', '&on=' + (on ? 1 : 0));
 });
 v.addEventListener('ended', () => send('ended'));
-v.addEventListener('playing', () => { if (soft && sfStall) sfTold = true; else send('playing') });
+v.addEventListener('playing', () => { if (soft && sfStall) sfTold = true; else send('playing', soft ? '&soft=1' : '') });
 v.addEventListener('waiting', () => send('waiting'));
 v.addEventListener('error', () => { if (!goSoft()) fail(v.error ? String(v.error.code) : '') });
 v.addEventListener('timeupdate', () => {
