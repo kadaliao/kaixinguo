@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/beilunyang/openhongguo/sdk"
@@ -31,6 +32,12 @@ type playback struct {
 	at     int64  // the playhead, in ms, as the page last told it
 	onPage bool   // the page was told to play it
 	dmSent int    // how many of its 弹幕 lines the page has
+
+	src           string // the current proxy URL
+	preloadSrc    string // the actual stream URL whose prefix was preloaded
+	oldSrc        string // the previous source kept for picture in picture
+	oldPreloadSrc string // the previous source's preload cache
+	soft          bool   // the page is using the software-decoder stream
 }
 
 type playState int
@@ -48,6 +55,23 @@ type future struct {
 	done chan struct{}
 	pb   *model.Playback
 	err  error
+
+	srcMu    sync.Mutex
+	srcReady bool
+	src      string
+	srcErr   error
+}
+
+// preloadJob is the one optional video preloading task. It belongs to the
+// main thread; only its context is handed to the proxy worker.
+type preloadJob struct {
+	gen      int
+	seriesID string
+	number   int
+	epID     string
+	ctx      context.Context
+	cancel   context.CancelFunc
+	src      string
 }
 
 // resolve returns the episode's playback model, resolving it unless a
@@ -90,8 +114,23 @@ func (a *app) play(seriesID string, n int, start float64) {
 
 // openEpisode opens the player on episode n of the series, from start seconds in.
 func (a *app) openEpisode(seriesID string, n int, start float64) {
+	old := a.cur
+	job := a.preloading
+	keepPreload := job != nil && job.seriesID == seriesID && job.number == n
+	keptPreloadSrc := ""
+	if keepPreload {
+		keptPreloadSrc = job.src
+	}
+	if job != nil {
+		a.cancelPreload(keepPreload)
+	}
 	a.gen++
-	a.cur = &playback{seriesID: seriesID, number: n, start: start, gen: a.gen}
+	p := &playback{seriesID: seriesID, number: n, start: start, gen: a.gen, preloadSrc: keptPreloadSrc}
+	if old != nil {
+		p.soft = old.soft
+		p.oldSrc, p.oldPreloadSrc = old.src, old.preloadSrc
+	}
+	a.cur = p
 	switch path := a.router.Path(); {
 	case path == "/play/"+seriesID:
 	case strings.HasPrefix(path, "/play/"):
@@ -143,24 +182,51 @@ func (a *app) startEpisode(sp *seriesPage) {
 	a.feedDanmaku() // as the episode resolves
 	gen, start := p.gen, p.start
 	f := a.resolve(ep)
-	go func() {
-		<-f.done
-		src, err := a.streamURL(f)
-		a.update(func() {
-			if a.cur == nil || a.cur.gen != gen {
+	var attempt func(*future, bool)
+	attempt = func(f *future, retried bool) {
+		go func() {
+			<-f.done
+			if !retried && (f.err != nil || expired(f.pb)) {
+				a.update(func() {
+					if a.cur == nil || a.cur.gen != gen {
+						return
+					}
+					a.cancelPreload(false)
+					if a.futures[ep.ID] == f {
+						delete(a.futures, ep.ID)
+					}
+					attempt(a.resolve(ep), true)
+				})
 				return
 			}
-			if err != nil {
-				a.cur.state, a.cur.msg = playFailed, friendly(err)
-				delete(a.futures, ep.ID) // try afresh next time
-				return
+			var src string
+			var err error
+			if f.err != nil || expired(f.pb) {
+				err = f.err
+				if err == nil {
+					err = errors.New("播放地址已过期")
+				}
+			} else {
+				src, err = a.sourceURL(f)
 			}
-			a.cur.state = playBuffering
-			a.evalJS(fmt.Sprintf("kx.play(%q,%q,%s)", src, ep.ID, strconv.FormatFloat(start, 'f', 1, 64)))
-			a.cur.onPage = true
-			a.flushDanmaku()
-		})
-	}()
+			a.update(func() {
+				if a.cur == nil || a.cur.gen != gen {
+					return
+				}
+				if err != nil {
+					a.cur.state, a.cur.msg = playFailed, friendly(err)
+					delete(a.futures, ep.ID) // try afresh next time
+					return
+				}
+				a.cur.state = playBuffering
+				a.cur.src = src
+				a.evalJS(fmt.Sprintf("kx.play(%q,%q,%s)", src, ep.ID, strconv.FormatFloat(start, 'f', 1, 64)))
+				a.cur.onPage = true
+				a.flushDanmaku()
+			})
+		}()
+	}
+	attempt(f, false)
 }
 
 // streamURL picks the best stream of the model and gives the proxy its
@@ -188,6 +254,46 @@ func (a *app) streamURL(f *future) (string, error) {
 		}
 	}
 	return a.proxy.add(streamURLs(s), streamURLs(softStream(pb, s)), key), nil
+}
+
+// sourceURL creates one proxy stream per resolved episode, even when the
+// player and the optional preloader finish the same future concurrently.
+func (a *app) sourceURL(f *future) (string, error) {
+	f.srcMu.Lock()
+	defer f.srcMu.Unlock()
+	if f.srcReady && f.srcErr == nil {
+		if _, ok := a.proxy.streamForURL(f.src); !ok {
+			f.srcReady = false
+		}
+	}
+	if !f.srcReady {
+		f.src, f.srcErr = a.streamURL(f)
+		f.srcReady = true
+	}
+	return f.src, f.srcErr
+}
+
+func (a *app) discardSource(src string) {
+	if a.proxy == nil || src == "" {
+		return
+	}
+	a.proxy.discard(src)
+	for _, f := range a.futures {
+		f.srcMu.Lock()
+		if f.srcReady && a.proxy.sameSource(f.src, src) {
+			f.src, f.srcErr, f.srcReady = "", nil, false
+		}
+		f.srcMu.Unlock()
+	}
+}
+
+// preloadSource is the stream the player actually requests in software
+// decoding mode; the normal URL is retained for the page's mode switch.
+func preloadSource(src string, soft bool) string {
+	if soft {
+		return strings.Replace(src, "/v/", "/s/", 1)
+	}
+	return src
 }
 
 // streamURLs are where a stream's file is: its URL and its backup.
@@ -220,6 +326,109 @@ func softStream(pb *model.Playback, best model.Stream) model.Stream {
 		}
 	}
 	return soft
+}
+
+// prepareFollowing resolves the next playable episode, including the first
+// episode of the next season once that season's episodes are available.
+func (a *app) prepareFollowing() {
+	p := a.cur
+	if p == nil {
+		return
+	}
+	sp := a.series[p.seriesID]
+	if sp == nil {
+		return
+	}
+	if next, ok := sp.episode(p.number + 1); ok {
+		if next.Playable {
+			f := a.resolve(next) // retain the resolved future
+			if a.preloadNext {
+				a.startPreload(p, next, f)
+			}
+		}
+		return
+	}
+	ns, ok := sp.nextSeason()
+	if !ok {
+		return
+	}
+	nsp := a.series[ns.SeriesID]
+	if nsp == nil || nsp.series == nil {
+		a.seriesPage(ns.SeriesID)
+		return
+	}
+	if first, ok := nsp.episode(1); ok && first.Playable {
+		f := a.resolve(first)
+		if a.preloadNext {
+			a.startPreload(p, first, f)
+		}
+	}
+}
+
+func (a *app) startPreload(p *playback, ep model.Episode, f *future) {
+	if a.preloading != nil && a.preloading.gen == p.gen && a.preloading.epID == ep.ID {
+		return
+	}
+	a.cancelPreload(false)
+	ctx, cancel := context.WithCancel(context.Background())
+	seriesID := ep.SeriesID
+	if seriesID == "" {
+		seriesID = p.seriesID
+	}
+	job := &preloadJob{gen: p.gen, seriesID: seriesID, number: ep.Number, epID: ep.ID, ctx: ctx, cancel: cancel}
+	a.preloading = job
+	go func() {
+		select {
+		case <-f.done:
+			timer := time.NewTimer(500 * time.Millisecond)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			}
+			a.update(func() {
+				if a.preloading != job || ctx.Err() != nil || a.cur == nil || a.cur.gen != job.gen || !a.preloadNext {
+					return
+				}
+				if a.proxy == nil {
+					a.preloading = nil
+					return
+				}
+				src, err := a.sourceURL(f)
+				if err != nil {
+					f.srcMu.Lock()
+					f.src, f.srcErr, f.srcReady = "", nil, false
+					f.srcMu.Unlock()
+					a.preloading = nil
+					return
+				}
+				job.src = preloadSource(src, p.soft)
+				a.proxy.preload(ctx, job.src)
+			})
+		case <-ctx.Done():
+		}
+	}()
+}
+
+func (a *app) cancelPreload(keepSource bool) {
+	job := a.preloading
+	if job == nil {
+		return
+	}
+	job.cancel()
+	a.preloading = nil
+	if !keepSource && job.src != "" && a.proxy != nil {
+		a.discardSource(job.src)
+	}
+}
+
+func (a *app) discardPlaybackPreload(p *playback) {
+	if p == nil || p.preloadSrc == "" || a.proxy == nil {
+		return
+	}
+	a.discardSource(p.preloadSrc)
+	p.preloadSrc = ""
 }
 
 // step plays the episode d after the one playing, if there is one.
@@ -281,13 +490,18 @@ func (a *app) onPlayerEvent(q url.Values) {
 	switch q.Get("type") {
 	case "playing":
 		p.state = playPlaying
-		// Resolve the next episode while this one plays.
-		if next, ok := sp.episode(p.number + 1); ok && next.Playable {
-			a.resolve(next)
-		} else if ns, ok := sp.nextSeason(); ok {
-			a.seriesPage(ns.SeriesID) // its episodes, ready to go on
+		if p.oldSrc != "" {
+			a.discardSource(p.oldSrc)
+			p.oldSrc = ""
 		}
+		if p.oldPreloadSrc != "" {
+			a.discardSource(p.oldPreloadSrc)
+			p.oldPreloadSrc = ""
+		}
+		p.soft = q.Get("soft") == "1"
+		a.prepareFollowing()
 	case "waiting":
+		a.cancelPreload(false)
 		if p.state == playPlaying {
 			p.state = playBuffering
 		}
@@ -303,8 +517,12 @@ func (a *app) onPlayerEvent(q url.Values) {
 		// Removing it would close WebKit's picture-in-picture window.
 		if id, n, ok := a.following(sp, p.number); ok {
 			a.openEpisode(id, n, 0)
+		} else {
+			a.discardPlaybackPreload(p)
 		}
 	case "error":
+		a.cancelPreload(false)
+		a.discardPlaybackPreload(p)
 		p.state, p.msg = playFailed, "视频加载失败，请重试"
 		if q.Get("aac") == "0" { // the picture the app can decode itself, the sound it can't
 			p.msg = noSound(runtime.GOOS)

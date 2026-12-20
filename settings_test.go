@@ -87,6 +87,43 @@ func TestSettingsDanmakuSize(t *testing.T) {
 	}
 }
 
+func TestSettingsPreloadNext(t *testing.T) {
+	a, tt := settingsApp(t)
+	if a.preloadNext || a.settings.preloadNext || !tt.HasText("预加载下一集") {
+		t.Fatalf("preload starts enabled or is not shown: %v, %v, %q", a.preloadNext, a.settings.preloadNext, tt.Texts())
+	}
+	if err := tt.Click("开启预加载下一集"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(time.Second)
+	if !a.settings.preloadNext {
+		t.Fatal("the switch did not turn on")
+	}
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings.open || !a.preloadNext || !loadPreloadNext(a.dataDir) {
+		t.Fatal("saving the switch did not enable it")
+	}
+	if b := newApp(a.dataDir, t.TempDir()); !b.preloadNext {
+		t.Fatal("the switch was not persisted")
+	}
+
+	a.openSettings()
+	tt.Frame()
+	tt.Advance(time.Second)
+	if err := tt.Click("开启预加载下一集"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	if a.preloadNext || loadPreloadNext(a.dataDir) {
+		t.Fatal("saving the switch did not disable it")
+	}
+}
+
 func TestUnknownDanmakuSize(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, danmakuSizeFile), []byte("unknown"), 0o644); err != nil {

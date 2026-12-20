@@ -186,6 +186,8 @@ func (a *app) exitTheater() {
 // leavePlayer leaves the player, and the full screen if the theater
 // entered it. A full screen the viewer opened before stays.
 func (a *app) leavePlayer() {
+	a.cancelPreload(false)
+	a.discardPlaybackPreload(a.cur)
 	a.panelOpen = false
 	a.panelSuppressed = false
 	a.panelJustClosed = false

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -12,6 +15,7 @@ type settingsForm struct {
 	open        bool
 	showBlocked bool
 	danmakuSize int
+	preloadNext bool
 	url         string
 	token       string
 	checking    bool
@@ -22,7 +26,7 @@ type settingsForm struct {
 // openSettings shows the settings dialog with what is saved.
 func (a *app) openSettings() {
 	s := loadSignerSettings(a.dataDir)
-	a.settings = &settingsForm{open: true, danmakuSize: a.danmakuSize, url: s.URL, token: s.Token}
+	a.settings = &settingsForm{open: true, danmakuSize: a.danmakuSize, preloadNext: a.preloadNext, url: s.URL, token: s.Token}
 }
 
 // settingsDialog holds playback preferences, the fallback signing service and blocked series.
@@ -43,6 +47,14 @@ func (a *app) settingsDialog(c *ui.Context) {
 				ui.Text(c, "弹幕字号").FontWeight(600)
 				ui.Spacer(c)
 				ui.Segmented(c.Key("danmaku-size"), &f.danmakuSize, "默认", "大", "特大").Label("弹幕字号").Disabled(f.checking)
+			})
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Gap(3).Children(func() {
+					ui.Text(c, "预加载下一集").FontWeight(600)
+					ui.Text(c, "播放流畅时缓存下一集开头，最多约 2 MiB；切集、跳集或退出时清理").FontSize(12).TextColor(t.TextMuted).Wrap()
+				})
+				ui.Spacer(c)
+				ui.Switch(c.Key("preload-next"), &f.preloadNext).Label("开启预加载下一集").Disabled(f.checking)
 			})
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "签名服务").FontWeight(600)
@@ -117,7 +129,7 @@ func (a *app) saveSettings() {
 	if s.URL == "" {
 		s.Token = ""
 	}
-	if f.danmakuSize != a.danmakuSize && s == loadSignerSettings(a.dataDir) {
+	if s == loadSignerSettings(a.dataDir) {
 		a.finishSettings()
 		return
 	}
@@ -163,5 +175,35 @@ func (a *app) finishSettings() {
 		f.err = "保存弹幕字号失败：" + err.Error()
 		return
 	}
+	if err := savePreloadNext(a.dataDir, f.preloadNext); err != nil {
+		f.err = "保存预加载设置失败：" + err.Error()
+		return
+	}
+	was := a.preloadNext
+	a.preloadNext = f.preloadNext
 	f.open = false
+	if was && !a.preloadNext {
+		a.cancelPreload(false)
+	} else if !was && a.preloadNext && a.cur != nil && a.cur.state == playPlaying {
+		a.prepareFollowing()
+	}
+}
+
+const preloadNextFile = "preload-next"
+
+func loadPreloadNext(dir string) bool { return markerSeen(dir, preloadNextFile) }
+
+func savePreloadNext(dir string, on bool) error {
+	path := filepath.Join(dir, preloadNextFile)
+	if !on {
+		err := os.Remove(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", []byte("1"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }

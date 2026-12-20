@@ -82,10 +82,10 @@ flowchart LR
 
 剧集是 CENC（AES-CTR，ISO/IEC 23001-7）加密的 HEVC MP4。macOS 的 WebView 播不了加密流，开心果也不想依赖 ffmpeg，所以在本机起一个代理，边下边解密：
 
-1. **解析**（`play.go`）：通过 SDK 取这一集的播放模型（`resolve`）。正在播的时候会预取下一集，切集几乎不用等；CDN 地址一分钟内过期的模型会重新取。
+1. **解析**（`play.go`）：通过 SDK 取这一集的播放模型（`resolve`）。正在播的时候会预取下一集（跨季时等下一季的第一集加载完再取），切集几乎不用等；CDN 地址一分钟内过期的模型会重新取。实际启动时如果预取失败或过期，会再解析一次。
 2. **选流**：选最好的一路流。分段的 HLS/DASH 和音视频分离的流目前不支持，直接提示。加密的流再向 SDK 要内容密钥。
-3. **登记**（`proxy.add`）：把 CDN 地址、备用地址和密钥登记到代理，换回一个 `http://127.0.0.1:<端口>/<随机前缀>/v/<随机令牌>.mp4`。代理只保留最近 4 路流。
-4. **播放**：播放页（`proxy.go` 里的 `playerHTML`）的 `<video>` 请求这个地址。代理第一次收到请求时读文件头，用 `cenc.Open` 找到 `moov`，算出每个样本的位置和 IV；之后每个 Range 请求都从 CDN 取同一区间，原地解密再返回。主地址失败会换备用地址。
+3. **登记**（`proxy.add`）：把 CDN 地址、备用地址和密钥登记到代理，换回一个 `http://127.0.0.1:<端口>/<随机前缀>/v/<随机令牌>.mp4`。代理只保留最近 4 路流。开启「预加载下一集」时，播放流畅后由同一个代理任务把下一集实际使用的流开头最多约 2 MiB 放进内存；这项缓存不落盘，切集、跳集、等待或退出时清理。
+4. **播放**：播放页（`proxy.go` 里的 `playerHTML`）的 `<video>` 请求这个地址。代理第一次收到请求时读文件头，用 `cenc.Open` 找到 `moov`，算出每个样本的位置和 IV；之后每个 Range 请求优先读缓存前缀，不足的部分再从 CDN 取同一区间，原地解密后返回。主地址失败会换备用地址。
 5. **回报**：播放页把 `playing`、`progress`、`ended`、`error` 等事件发到 `/event`，`onPlayerEvent` 据此记录进度、读取前方的弹幕、自动连播下一集或下一季。
 
 `internal/cenc` 的关键是**解密不改变任何字节的位置**：样本原地解密，标记加密的盒子改名成同样长度的明文盒子（`encv` → `hvc1`、`sinf` → `free` 等）。所以明文文件的任意区间就是密文文件同一区间解密后的结果，播放器可以随意拖动进度。
@@ -158,6 +158,7 @@ flowchart LR
 | `Application Support/开心果/window-state.json` | 窗口位置和大小 | MyGo |
 | `Application Support/开心果/updater.json` | 上次检查更新的时间、跳过的版本、是否自动安装 | MyGo 的更新插件 |
 | `Application Support/开心果/danmaku-off` | 关掉弹幕后留下的标记，删掉就恢复显示 | `setDanmaku` |
+| `Application Support/开心果/preload-next` | 开启下一集片头预加载的标记，不存在时默认关闭 | `settings.go` |
 | `Caches/开心果/home.json` | 推荐页第一页 | `data.go` |
 | `Caches/开心果/covers/` | 封面 JPEG | `covers` |
 

@@ -75,10 +75,12 @@ type app struct {
 	favRev       int // the favorites' rev favFeed was built from
 
 	// Series and playback.
-	series  map[string]*seriesPage
-	futures map[string]*future
-	cur     *playback
-	gen     int
+	series      map[string]*seriesPage
+	futures     map[string]*future
+	cur         *playback
+	gen         int
+	preloadNext bool
+	preloading  *preloadJob
 
 	// The theater: the player filling the screen, its episodes a drawer
 	// that follows the pointer to the right edge.
@@ -147,6 +149,7 @@ func newApp(dataDir, cacheDir string) *app {
 		tracks:       map[string]*danmakuTrack{},
 		danmakuOn:    danmakuOn(dataDir),
 		danmakuSize:  loadDanmakuSize(dataDir),
+		preloadNext:  loadPreloadNext(dataDir),
 		hist:         loadHistory(dataDir),
 		favs:         loadFavorites(dataDir),
 		blocked:      loadBlocked(dataDir),
