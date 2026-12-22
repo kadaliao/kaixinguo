@@ -4,9 +4,15 @@
 
 ## [未发布]
 
+## [0.12.0] - 2026-12-22
+
 ### 新增
 
-- 设置中可开启「预加载下一集」：当前集播放流畅时缓存紧接着一集的开头，最多约 2 MiB，切集、跳集、等待或退出时自动清理。
+- 「设置」中可开启「预加载下一集」（默认关闭）：当前集播放流畅时在内存中缓存紧接着一集的开头，最多约 2 MiB（不写磁盘），切集时更快起播；跳集、等待、退出或关闭开关时自动清理。保存后立即生效，下次打开也会沿用。
+
+### 变更
+
+- 看到一季最后一集时，也会提前准备好下一季第一集，跨季连播切集更快。
 
 ## [0.11.0] - 2026-12-14
 
@@ -179,7 +185,8 @@
 - 暂不支持分段（DASH/HLS）的长视频
 - 第一次启动要注册匿名设备，网络慢时列表可能要等十几秒才出来；之后启动会先显示缓存
 
-[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.11.0...HEAD
+[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/kadaliao/kaixinguo/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kadaliao/kaixinguo/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/kadaliao/kaixinguo/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/kadaliao/kaixinguo/compare/v0.9.0...v0.9.1
