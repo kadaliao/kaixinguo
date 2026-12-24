@@ -8,7 +8,7 @@ require (
 	github.com/beilunyang/openhongguo v0.4.2
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.11.1
-	github.com/gen2brain/h265 v0.3.2
+	github.com/gen2brain/h265 v0.3.3
 	golang.org/x/image v0.49.0
 )
 
