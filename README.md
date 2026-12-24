@@ -19,6 +19,11 @@
   <a href="https://awesomemygo.dev/apps/kaixinguo"><img src="https://awesomemygo.dev/badge.svg" height="20" alt="Listed on Awesome MyGo"></a>
 </p>
 
+> [!IMPORTANT]
+> **播不了，提示「这一集暂时无法匿名播放」？** 这是匿名设备取不到播放地址。请先更新到最新版再试；如果多部剧还是播不了，可以自己部署一个签名服务，再到开心果的设置里填上它的地址和 token。
+>
+> 部署方法：**[部署签名服务](docs/signer.md)**
+
 ![开心果的推荐页](docs/screenshots/discover.webp)
 
 开心果把红果短剧搬到了电脑上：没有广告、没有弹窗，打开就是剧。界面由 Go 直接在 GPU 上绘制，不套网页，安装包不到 10 MB，窗口即开即用。
