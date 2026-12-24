@@ -198,6 +198,38 @@ func TestSoftStream(t *testing.T) {
 	}
 }
 
+// A stream in bytevc2, which nothing here decodes, is neither played nor
+// decoded by the app, and a model with nothing else asks to try again.
+func TestDecodable(t *testing.T) {
+	st := func(w, h int, codec string) model.Stream {
+		return model.Stream{Width: w, Height: h, Codec: codec, URL: "https://cdn/" + codec + strconv.Itoa(w)}
+	}
+	pb := &model.Playback{EpisodeID: "e1", Streams: []model.Stream{
+		st(540, 962, "bytevc1"), st(720, 1282, "bytevc2"), st(1080, 1924, "bytevc1"), st(1440, 2560, "ByteVC2"),
+	}}
+	got, err := decodable(pb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	best, err := got.Select("")
+	if err != nil || best.Width != 1080 {
+		t.Errorf("plays %d×%d, %v", best.Width, best.Height, err)
+	}
+	if s := softStream(got, best); s.Width != 540 {
+		t.Errorf("decodes %d×%d", s.Width, s.Height)
+	}
+	if len(pb.Streams) != 4 || pb.Streams[1].Codec != "bytevc2" || got.EpisodeID != "e1" {
+		t.Error("the model itself changed")
+	}
+	pb.Streams = pb.Streams[1:2]
+	if _, err := decodable(pb); err == nil || !strings.Contains(friendly(err), "请重试") {
+		t.Errorf("only bytevc2: %v", err)
+	}
+	if _, err := testApp(t).streamURL(&future{pb: pb}); err == nil {
+		t.Error("plays a stream in bytevc2")
+	}
+}
+
 // Sound without a decoder is what the app cannot make up for: it says what
 // to install. Other failures keep the general message.
 func TestPlayerNamesMissingAAC(t *testing.T) {

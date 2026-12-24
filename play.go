@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -235,7 +236,10 @@ func (a *app) streamURL(f *future) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
-	pb := f.pb
+	pb, err := decodable(f.pb)
+	if err != nil {
+		return "", err
+	}
 	s, err := pb.Select("")
 	if err != nil {
 		return "", err
@@ -294,6 +298,21 @@ func preloadSource(src string, soft bool) string {
 		return strings.Replace(src, "/v/", "/s/", 1)
 	}
 	return src
+}
+
+// decodable is the model without its streams in bytevc2, ByteDance's H.266,
+// which only its own apps decode: neither a web view nor the app itself
+// does. It fails when no other stream came; asking the server again may
+// bring another codec.
+func decodable(pb *model.Playback) (*model.Playback, error) {
+	out := *pb
+	out.Streams = slices.DeleteFunc(slices.Clone(pb.Streams), func(s model.Stream) bool {
+		return strings.EqualFold(s.Codec, "bytevc2")
+	})
+	if len(out.Streams) == 0 && len(pb.Streams) > 0 {
+		return nil, errors.New("服务器这次只给了放不了的视频格式，请重试")
+	}
+	return &out, nil
 }
 
 // streamURLs are where a stream's file is: its URL and its backup.
