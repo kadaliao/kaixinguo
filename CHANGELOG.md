@@ -4,11 +4,17 @@
 
 ## [未发布]
 
+## [0.12.2] - 2026-12-25
+
+### 修复
+
+- 部分剧集在没有 HEVC 解码器的系统上（主要是 Windows 和 Linux）播放失败：这些剧较低的清晰度全是放不了的视频格式（bytevc2）。现在选清晰度时会跳过它们，必要时改放 1080P，这时会更占处理器；一路能放的都没有时，会提示重试。
+
 ## [0.12.1] - 2026-12-25
 
 ### 修复
 
-- 部分剧集放到某一集只有声音、没有画面：服务器有时只给解不了的视频格式（bytevc2）。现在会换一种方式取能放的格式（少数集最高只有 720P），不再选放不了的清晰度；实在取不到时提示重试。
+- 部分剧集放到某一集只有声音、没有画面：服务器有时只给解不了的视频格式（bytevc2）。现在会换一种方式取能放的格式，少数集最高只有 720P。
 
 ## [0.12.0] - 2026-12-22
 
@@ -191,7 +197,8 @@
 - 暂不支持分段（DASH/HLS）的长视频
 - 第一次启动要注册匿名设备，网络慢时列表可能要等十几秒才出来；之后启动会先显示缓存
 
-[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.12.1...HEAD
+[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/kadaliao/kaixinguo/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/kadaliao/kaixinguo/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/kadaliao/kaixinguo/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kadaliao/kaixinguo/compare/v0.10.0...v0.11.0
