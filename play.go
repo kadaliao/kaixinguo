@@ -300,8 +300,6 @@ func preloadSource(src string, soft bool) string {
 	return src
 }
 
-// streamURLs are where a stream's file is: its URL and its backup.
-
 // decodable is the model without its streams in bytevc2, ByteDance's H.266,
 // which only its own apps decode: neither a web view nor the app itself
 // does. It fails when no other stream came; asking the server again may
@@ -317,6 +315,7 @@ func decodable(pb *model.Playback) (*model.Playback, error) {
 	return &out, nil
 }
 
+// streamURLs are where a stream's file is: its URL and its backup.
 func streamURLs(s model.Stream) []string {
 	var urls []string
 	if s.URL != "" {

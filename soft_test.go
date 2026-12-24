@@ -225,6 +225,9 @@ func TestDecodable(t *testing.T) {
 	if _, err := decodable(pb); err == nil || !strings.Contains(friendly(err), "请重试") {
 		t.Errorf("only bytevc2: %v", err)
 	}
+	if _, err := testApp(t).streamURL(&future{pb: pb}); err == nil {
+		t.Error("plays a stream in bytevc2")
+	}
 }
 
 // Sound without a decoder is what the app cannot make up for: it says what
