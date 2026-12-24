@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.12.1] - 2026-12-25
+
 ### 修复
 
 - 部分剧集放到某一集只有声音、没有画面：服务器有时只给解不了的视频格式（bytevc2）。现在会换一种方式取能放的格式，少数集最高只有 720P。
@@ -189,7 +191,8 @@
 - 暂不支持分段（DASH/HLS）的长视频
 - 第一次启动要注册匿名设备，网络慢时列表可能要等十几秒才出来；之后启动会先显示缓存
 
-[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.12.0...HEAD
+[未发布]: https://github.com/kadaliao/kaixinguo/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/kadaliao/kaixinguo/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/kadaliao/kaixinguo/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kadaliao/kaixinguo/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/kadaliao/kaixinguo/compare/v0.9.1...v0.10.0

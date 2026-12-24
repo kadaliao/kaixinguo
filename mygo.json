@@ -1,7 +1,7 @@
 {
   "name": "开心果",
   "identifier": "com.kadaliao.kaixinguo",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "license": "MIT",
   "out": "build",
   "updates": {
