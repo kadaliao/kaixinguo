@@ -5,7 +5,7 @@ go 1.27.3
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
-	github.com/beilunyang/openhongguo v0.4.1
+	github.com/beilunyang/openhongguo v0.4.2
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.11.1
 	github.com/gen2brain/h265 v0.3.2
@@ -25,4 +25,4 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 )
 
-replace github.com/beilunyang/openhongguo => github.com/kadaliao/openhongguo v0.4.1-kx.4
+replace github.com/beilunyang/openhongguo => github.com/kadaliao/openhongguo v0.4.2-kx.1
